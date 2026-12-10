@@ -1,0 +1,53 @@
+# apigraft — Progress & Verification Log
+
+## Cycle 1 — Phase 0: Initialization
+
+- **Timestamp:** 2026-12-10
+- **Verified Local Toolchains:**
+  - Node: `v26.13.0`
+  - npm: `11.20.0`
+  - pnpm: `11.5.1`
+  - Python: `3.14.2`
+  - uv: `0.13.7`
+  - git: `2.52.0.windows.1`
+- **Verified Universal Core Skills (5/5):** `scope`, `verification-before-completion`, `systematic-debugging`, `test-driven-development`, `requesting-code-review` (`context7` MCP available).
+- **Created Files:**
+  - `.gitignore`, `.env.example`
+  - `AGENTS.md`
+  - `task_plan.md`, `findings.md`, `progress.md`
+  - `architecture/schemas.md`, `architecture/decisions.md`, `architecture/maintenance.md`
+- **Status:** `Phase 0 Complete — Ready for Subphase 1A`
+
+## Cycle 1 — Subphase 1A: Functional, Stack & Data Specification
+
+- **Timestamp:** 2026-12-10
+- **Locked Choices:**
+  - **Tier & Distribution:** `T1 Production` — Local-first CLI, ESM library, built-in stdio/HTTP MCP server, loopback REST + OpenAPI 3.1 + Mock server, and Agent Skill (`skills/apigraft/SKILL.md`).
+  - **Core Stack:** TypeScript 5.x (Node `>= 22.13`, ESM), `pnpm`, `zod`, `@modelcontextprotocol/sdk`, `commander`, `yaml`, `graphql`, `playwright-core` (lazy), `vitest`, `@biomejs/biome`, `tsup`.
+  - **Compiled Targets:** `sdk-ts`, `sdk-py`, `mcp-ts`, `mcp-py`.
+  - **Surface:** Headless (Subphase 1B skipped; UI deferred to Backlog `B-001`).
+- **Artifacts Locked:**
+  - `AGENTS.md` updated with Project Facts and clean-room zero-trace rule (`< 200` lines, `< 16 KB`).
+  - `findings.md` rewritten with product vision, measurable thresholds, 12-Layer Decision Table, T1+ Threat Sketch, and Backlog (`B-001`–`B-005`).
+  - `architecture/schemas.md` populated with `GraftSpec` v1.0.0, `CallEnvelope`, standardized error/exit codes, `CompileManifest`, 16-rule Grader (`G01`–`G16`), `EvalReport`, `SpecDiffReport`, `VaultEnvelope`, and Observable Contract Semantics.
+  - `architecture/decisions.md` updated with `ADR-001` through `ADR-004`.
+- **Verification:**
+  - Spec Quality Check passed; `0` `[NEEDS CLARIFICATION]` markers remain.
+  - Zero-trace clean-room scan verified across workspace.
+  - Hard Halt respected: `0` files created in `src/`, `tools/`, or `tests/`.
+- **Status:** `Stopped at Gate 1 — Awaiting User Approval`
+
+## Cycle 1 — Phase 2: Connections & Handshakes
+- **Timestamp:** 2026-12-10
+- **Installed Package Versions (`pnpm-lock.yaml`):**
+  - Runtime: `zod@4.6.7`, `@modelcontextprotocol/sdk@1.32.2`, `commander@15.1.0`, `yaml@2.9.1`, `graphql@17.1.0`
+  - Optional: `playwright-core@1.65.2`
+  - Dev: `typescript@5.9.3`, `@types/node@26.6.11`, `@biomejs/biome@2.6.10`, `vitest@5.1.2`, `@vitest/coverage-v8@5.1.2`, `tsup@9.0.0`, `tsx@4.23.15`
+- **Tooling & Hooks:**
+  - `.agents/hooks.json`: `config-protection` (`PreToolUse`) + `typecheck-at-stop` (`Stop`)
+  - `.agents/mcp_config.json`: keyless `context7` remote HTTP MCP endpoint
+- **Verification:**
+  - `pnpm run check`: passed (`biome check .` 18 files, `tsc --noEmit` 0 errors, `vitest run` 6/6 handshake tests passed, `tsup` ESM + DTS build succeeded)
+  - Compiled CLI smoke: `node dist/cli.js --version` → `0.1.0`
+  - Zero-trace clean-room scan: passed (`ZERO_TRACES_VERIFIED`)
+- **Status:** `Phase 2 Complete — Awaiting User Confirmation for Phase 3`

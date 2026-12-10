@@ -1,0 +1,27 @@
+{
+	"config-protection": {
+		"enabled": true,
+		"PreToolUse": [
+			{
+				"matcher": "edit_file|write_file|replace_file_content|multi_replace_file_content|write_to_file|Edit|MultiEdit|Write",
+				"hooks": [
+					{
+						"type": "command",
+						"command": "\"node\" -e \"const fs=require('fs'),p=require('path');let d='';process.stdin.on('data',c=>d+=c);process.stdin.on('end',()=>{try{const j=JSON.parse(d||'{}'),a=(j.toolCall&&j.toolCall.args)||j.tool_input||{},f=a.Path||a.TargetFile||a.file_path||a.path||'';const b=p.basename(String(f)).toLowerCase(),g=new Set(['eslint.config.js','eslint.config.mjs','eslint.config.cjs','eslint.config.ts','.eslintrc','.eslintrc.json','.eslintrc.js','biome.json','biome.jsonc','.prettierrc','.prettierrc.json','prettier.config.js','prettier.config.mjs','tsconfig.json','ruff.toml','.ruff.toml']);let ex=false;if(f&&g.has(b)){try{fs.lstatSync(p.resolve(j.cwd||'..',String(f)));ex=true;}catch{}}process.stdout.write(JSON.stringify(ex?{decision:'deny',reason:'BLOCKED: '+b+' is protected (Guard the Bar). Fix source code instead of weakening config, or ask the user first.'}:{decision:'allow'}));}catch(e){process.stderr.write('[config-protection] '+e.message+'\\n');process.stdout.write('{}');}});\"",
+						"timeout": 15
+					}
+				]
+			}
+		]
+	},
+	"typecheck-at-stop": {
+		"enabled": true,
+		"Stop": [
+			{
+				"type": "command",
+				"command": "\"node\" -e \"const fs=require('fs'),p=require('path'),cp=require('child_process');let d='';process.stdin.on('data',c=>d+=c);process.stdin.on('end',()=>{try{const j=JSON.parse(d||'{}');if(j.continuationActive||(j.terminationReason&&j.terminationReason!=='NO_TOOL_CALL')){process.stdout.write(JSON.stringify({decision:'stop'}));return;}const r=j.cwd||p.resolve('..'),pj=p.join(r,'package.json');let c='';if(fs.existsSync(pj)){const s=(JSON.parse(fs.readFileSync(pj,'utf8')).scripts)||{};if(s['check:fast'])c='pnpm run -s check:fast';}if(!c&&fs.existsSync(p.join(r,'tsconfig.json')))c='npx tsc --noEmit';if(c){try{cp.execSync(c,{cwd:r,stdio:'pipe',encoding:'utf8'});}catch(ce){const m=((ce.stdout||'')+'\\n'+(ce.stderr||ce.message||'')).trim().slice(0,1500);process.stdout.write(JSON.stringify({decision:'continue',reason:'typecheck-at-stop failed:\\n'+m}));return;}}process.stdout.write(JSON.stringify({decision:'stop'}));}catch(e){process.stderr.write('[typecheck-at-stop] '+e.message+'\\n');process.stdout.write(JSON.stringify({decision:'stop'}));}});\"",
+				"timeout": 60
+			}
+		]
+	}
+}

@@ -1,0 +1,29 @@
+# Environment & secrets
+.env*
+!.env.example
+
+# Scratch & worktrees
+.tmp/
+.worktrees/
+
+# Node / TypeScript
+node_modules/
+dist/
+build/
+coverage/
+
+# Python
+__pycache__/
+.venv/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Runtime captures & local state
+*.har
+cookies.json
+.apigraft/

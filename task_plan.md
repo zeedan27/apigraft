@@ -1,0 +1,58 @@
+# apigraft — Cycle 1 Task Plan
+
+> **Rule:** Never write `src/` or `tools/` code until Gate 1 passes. Plan and execute one phase/subphase at a time.
+
+---
+
+## Phase 0: Initialization (Mandatory Setup)
+
+- [x] Verify local toolchains (Node `v26.13.0`, npm `11.20.0`, pnpm `11.5.1`, Python `3.14.2`, uv `0.13.7`, git `2.52.0`)
+- [x] Verify Universal Core Skills (`scope`, `verification-before-completion`, `systematic-debugging`, `test-driven-development`, `requesting-code-review`)
+- [x] Initialize git (`git init`) and hygiene files (`.gitignore`, `.env.example`)
+- [x] Create root `AGENTS.md` constitution (from `AGENTS.template.md`, no frontmatter)
+- [x] Create project memory files (`task_plan.md`, `findings.md`, `progress.md`)
+- [x] Initialize law documents (`architecture/schemas.md`, `architecture/decisions.md`, `architecture/maintenance.md`)
+
+---
+
+## Phase 1: S — Specification (Vision & Logic)
+
+### Subphase 1A: Functional, Stack & Data Specification
+
+- [x] Lock product vision, personas, core pipeline, non-goals, and net-new capabilities in `findings.md`
+- [x] Lock Tier (`T1 Production`), core stack (`TypeScript 5.x`, `Node >= 22.13`, `pnpm`, `Zod`, `@modelcontextprotocol/sdk`, `Commander`, `YAML`, `GraphQL`, `Playwright-core`, `Vitest`, `Biome`, `tsup`), and 12-Layer Decision Table in `findings.md`
+- [x] Define Canonical Operation IR (`GraftSpec` v1.0.0), runtime/heal contracts, SDK/MCP compiler contracts, 16-rule Grader (`G01`–`G16`), Eval/Diff schemas, Vault envelope, and Observable Contract Semantics in `architecture/schemas.md`
+- [x] Complete T1+ Threat Sketch in `findings.md` (Redaction Firewall, SSRF/DNS-rebinding, prompt-injection framing, path containment, loopback CSRF, two-tier AI caps)
+- [x] Pass Spec Quality Check ("Unit Tests for English"); zero open `[NEEDS CLARIFICATION: ...]` tags; zero external repo traces
+- [x] **Phase 1A Checkpoint:** Functional, stack, and schema specification locked (`go with recommended choices`)
+
+### Subphase 1B: Design & UI Specification
+
+- [x] Skipped — Cycle 1 is headless (CLI, Library, Built-in MCP, Loopback REST/OpenAPI/Mock Server, Agent Skill); interactive UI deferred to Backlog `B-001`
+
+### Gate 1 Approval (Macro Blueprint — Hard Stop)
+
+- [x] Subphase 1A locked (`findings.md`, `architecture/schemas.md`, `architecture/decisions.md`)
+- [x] Subphase 1B skipped (headless surface confirmed)
+- [x] User approves Macro Blueprint before any `src/` or `tools/` code is written
+
+---
+
+## Phase 2: C — Connections (Connectivity, Tooling & Handshakes)
+
+- [x] Scaffold `package.json`, `tsconfig.json`, `biome.json`, `vitest.config.ts`, `tsup.config.ts`, and update `.gitignore`
+- [x] Install locked stack dependencies via `pnpm` and record resolved versions
+- [x] Create minimal bootstrap entrypoints (`src/index.ts`, `src/cli.ts`) and Phase 2 handshake suite (`tests/handshake.test.ts`)
+- [x] Enable `.agents/hooks.json` (`config-protection`, `typecheck-at-stop`) and keyless `.agents/mcp_config.json`
+- [x] Run canonical `pnpm run check`, compiled CLI `--version` smoke, and zero-trace audit; commit baseline and stop at Phase 2 Checkpoint
+
+---
+
+## Macro Blueprint (High-Level Phases 3–5 — Detailed Per Phase Entry)
+
+- **Phase 3: O — Organization (The 3-Layer Build)**
+  - Run Pre-Build Consistency Audit, execute Vertical Feature Slices (`<= 5` code files/slice, TDD, Guard the Bar, adversarial read-only review, per-slice doc flush & commit) covering: Contracts & Redaction Firewall → Vault & SSRF Guard → Static/Web Ingest (`learn`, `capture`, `ingest`) → Tiered Self-Healing Runtime (`call`, `result`, `heal`, `serve`, `mcp`) → Multi-Target Compiler & Installer (`compile`, `install`) → Quality, Drift & Sandbox (`grade`, `eval`, `diff`, `mock`) → Agent Skill (`skills/apigraft/SKILL.md`), followed by Convergence Audit.
+- **Phase 4: P — Polish (Refinement, Ergonomics & Quality Gates)**
+  - Refine CLI help/error `nextStep` messages, `--json` output consistency, generated `SKILL.md` clarity, built-in `apigraft mcp` self-grade (`>= 90 / 100`), and negative-path error clarity.
+- **Phase 5: E — Execution (Gate 2, CI/CD & Handoff)**
+  - Satisfy Gate 2 Production Readiness checklist (canonical `pnpm run check`, secret scan, live negative-path runtime + JSONL log proof, GitHub Actions CI with 40-char pinned SHAs, Co-Pilot Live Verification on `--cdp` user Chrome attach, and finalized `architecture/maintenance.md`).
