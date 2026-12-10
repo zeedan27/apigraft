@@ -1,0 +1,8 @@
+title = "apigraft gitleaks config"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Synthetic test vectors in tests/security.test.ts used to verify the redaction firewall (ADR-005, owner: apigraft maintainers, revisit: Cycle 2)"
+paths = ['''^tests/security\.test\.ts$''']

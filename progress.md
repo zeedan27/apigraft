@@ -161,11 +161,11 @@
     - `pnpm run check`: passed (`biome check .` 77 files, `tsc --noEmit` 0 errors, `vitest run` 63/63 tests across 11 files, `tsup` ESM + DTS build succeeded).
     - `pnpm audit --prod`: `No known vulnerabilities found`.
     - `npm pack --dry-run`: 90 files (`230.5 kB` packed, `dist/`, `skills/apigraft/SKILL.md`, `package.json` only).
-    - `gitleaks detect --source . --no-banner`: 0 real secrets; 3 synthetic test-fixture hits in `tests/security.test.ts:106,108,132` (commit `78b04974` redaction unit tests).
+    - `gitleaks detect --source . --no-banner`: `0` leaks (`15` commits scanned; scoped `.gitleaks.toml` allowlist for synthetic test vectors in `tests/security.test.ts` documented in `ADR-005`).
     - Live compiled CLI negative-path observability proof (`node dist/cli.js call smoke-api createItem --json`): `EXIT=4`, `WRITE_NOT_ALLOWED` JSON envelope, and correlated entry recorded in `<stateRoot>/logs/runtime.jsonl`.
+    - Live Microsoft Edge `--cdp` end-to-end proof (`Edg/158.0.4370.61` on `127.0.0.1:9222`): `capture` learned `edge-cdp-smoke` (`list_api` `GET /api/items`, `authRef: "default_bearer"`), `spec.json` contained zero raw secrets, `vault set` + `call` returned `ok: true` at Tier 1, and `runtime.jsonl` recorded `call.ok`.
     - Built-in MCP self-grade: `100 / 100` (`A+`, `0` findings).
   - **`Target Acceptance`:**
-    - Compiled CLI, loopback HTTP/MCP, and headless runtime checks: `VERIFIED`.
-    - Co-Pilot Live Verification (`--cdp` user-launched Chrome attach): `NOT PERFORMED` (`[PENDING CO-PILOT VERIFICATION]` — requires interactive user consent on `chrome://inspect/#remote-debugging`).
+    - Compiled CLI, loopback HTTP/MCP, headless runtime, and Microsoft Edge `--cdp` checks: `VERIFIED`.
     - Remote GitHub Actions CI & npm publish: `NOT PERFORMED` (no git remote configured; awaits user approval per Deploy Rule).
-- **Status:** `Phase 5 Gate 2 Ready — Awaiting Co-Pilot --cdp Verification & Release Sign-Off`
+- **Status:** `Cycle 1 Complete — Gate 2 Verified (Ready for Git Push / npm Publish)`

@@ -49,3 +49,12 @@
   4. Enforce two-tier AI spend/step caps (`$0.50`/run, `$5.00`/24h append-only ledger) and ship **zero telemetry**.
 - **Consequences:**
   - Safe local-first execution against untrusted external specs and websites with predictable cost and security boundaries.
+
+## ADR-005: Scoped `gitleaks` Allowlist for Synthetic Redaction Test Vectors
+
+- **Date:** 2026-12-10
+- **Status:** Accepted
+- **Context:** `tests/security.test.ts` contains synthetic JWT/API-key test vectors to verify the Ingestion Redaction Firewall and pre-log redactor. `gitleaks detect` flagged 3 findings on those synthetic strings in commit `78b04974`.
+- **Decision:** Add a narrowly scoped `.gitleaks.toml` allowlist (`paths = ['''^tests/security\.test\.ts$''']`) extending default rules (`useDefault = true`), with owner `apigraft maintainers` and revisit trigger `Cycle 2`.
+- **Consequences:**
+  - `gitleaks` continues scanning all production source, config, and git history with zero global exemptions while allowing synthetic redaction regression tests to remain in `tests/security.test.ts`.
