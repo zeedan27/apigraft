@@ -1,0 +1,454 @@
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, request as httpRequest } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { afterEach, describe, expect, it } from "vitest";
+import { runCli } from "../src/cli-commands.js";
+import type { GraftSpec } from "../src/contracts/graft-spec.js";
+import { gradeTools } from "../src/grade/rules.js";
+import { startHttpServer } from "../src/server/http-server.js";
+import {
+	BUILTIN_MCP_TOOLS,
+	createBuiltinMcpServer,
+} from "../src/server/mcp-server.js";
+import { SpecStore } from "../src/storage/spec-store.js";
+
+const tempDirs: string[] = [];
+
+function makeTempDir(prefix = "apigraft-s9-"): string {
+	const dir = mkdtempSync(join(tmpdir(), prefix));
+	tempDirs.push(dir);
+	return dir;
+}
+
+afterEach(() => {
+	while (tempDirs.length > 0) {
+		const dir = tempDirs.pop();
+		if (dir && existsSync(dir)) {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	}
+});
+
+function makeSpec(baseUrl: string): GraftSpec {
+	const now = "2026-12-10T00:00:00.000Z";
+	return {
+		schemaVersion: "1.0.0",
+		specId: "notes-api",
+		name: "notes-api",
+		title: "Notes API",
+		description: "Manage notes in workspace",
+		version: "1.0.0",
+		revision: 1,
+		createdAt: now,
+		updatedAt: now,
+		source: {
+			kind: "openapi",
+			locator: `${baseUrl}/openapi.json`,
+			contentHash: "sha256:0123456789abcdef0123456789abcdef",
+		},
+		baseUrl,
+		auth: { kind: "none", authRef: null },
+		operations: [
+			{
+				opId: "listNotes",
+				resource: "note",
+				action: "list",
+				summary: "List notes",
+				description: "List all saved notes from the backend service.",
+				method: "GET",
+				pathTemplate: "/notes",
+				params: [],
+				extraction: { rootPointer: "", compactFields: ["id", "title"] },
+				annotations: {
+					readOnlyHint: true,
+					destructiveHint: false,
+					idempotentHint: true,
+					openWorldHint: true,
+				},
+				examples: [],
+			},
+			{
+				opId: "createNote",
+				resource: "note",
+				action: "create",
+				summary: "Create note",
+				description: "Create a new note entry in the backend service.",
+				method: "POST",
+				pathTemplate: "/notes",
+				params: [],
+				requestBodySchema: {
+					type: "object",
+					properties: { title: { type: "string" } },
+				},
+				extraction: { rootPointer: "", compactFields: ["id", "title"] },
+				annotations: {
+					readOnlyHint: false,
+					destructiveHint: false,
+					idempotentHint: false,
+					openWorldHint: true,
+				},
+				examples: [],
+			},
+		],
+		toolGroups: [],
+	};
+}
+
+describe("Slice 9: Built-in MCP Server, Loopback REST/OpenAPI Server & Full CLI", () => {
+	it("self-grades BUILTIN_MCP_TOOLS at >= 90 / 100 (Grade A/A+)", () => {
+		const report = gradeTools(BUILTIN_MCP_TOOLS, {
+			target: "apigraft-mcp",
+			minScore: 90,
+		});
+		expect(report.score).toBeGreaterThanOrEqual(90);
+		expect(report.passedMinScore).toBe(true);
+		expect(["A+", "A"]).toContain(report.letterGrade);
+	});
+
+	it("serves built-in MCP tools via InMemoryTransport and enforces write safety", async () => {
+		const stateRoot = makeTempDir();
+		const upstream = createServer((req, res) => {
+			if (req.method === "GET" && req.url === "/notes") {
+				res.writeHead(200, { "content-type": "application/json" });
+				res.end(JSON.stringify([{ id: "n1", title: "Hello" }]));
+				return;
+			}
+			res.writeHead(404).end();
+		});
+		await new Promise<void>((r) => upstream.listen(0, "127.0.0.1", r));
+
+		const addr = upstream.address() as { port: number };
+		const store = new SpecStore(stateRoot);
+		store.save(makeSpec(`http://127.0.0.1:${addr.port}`));
+
+		const server = createBuiltinMcpServer({
+			stateRoot,
+			allowLocal: true,
+			allowWrites: false,
+		});
+		const [clientTransport, serverTransport] =
+			InMemoryTransport.createLinkedPair();
+		const client = new Client({ name: "test-mcp-client", version: "0.1.0" });
+		await Promise.all([
+			server.connect(serverTransport),
+			client.connect(clientTransport),
+		]);
+
+		try {
+			const listed = await client.listTools();
+			expect(listed.tools.map((t) => t.name)).toEqual(
+				BUILTIN_MCP_TOOLS.map((t) => t.name),
+			);
+
+			const listSpecs = await client.callTool({
+				name: "manage_specs",
+				arguments: { action: "list" },
+			});
+			const listText = (listSpecs.content as Array<{ text: string }>)[0]?.text;
+			expect(JSON.parse(listText ?? "{}")).toEqual({ specs: ["notes-api"] });
+
+			const readCall = await client.callTool({
+				name: "call_operation",
+				arguments: { specId: "notes-api", opId: "listNotes", argsJson: "{}" },
+			});
+			const readText = (readCall.content as Array<{ text: string }>)[0]?.text;
+			const readEnv = JSON.parse(readText ?? "{}") as {
+				ok: boolean;
+				data: unknown;
+			};
+			expect(readEnv.ok).toBe(true);
+			expect(readEnv.data).toEqual([{ id: "n1", title: "Hello" }]);
+
+			const writeCall = await client.callTool({
+				name: "call_operation",
+				arguments: {
+					specId: "notes-api",
+					opId: "createNote",
+					argsJson: '{"body":{"title":"x"}}',
+				},
+			});
+			const writeText = (writeCall.content as Array<{ text: string }>)[0]?.text;
+			const writeEnv = JSON.parse(writeText ?? "{}") as {
+				ok: boolean;
+				code: string;
+			};
+			expect(writeEnv.ok).toBe(false);
+			expect(writeEnv.code).toBe("WRITE_NOT_ALLOWED");
+		} finally {
+			await Promise.all([client.close(), server.close()]);
+			await new Promise<void>((r) => upstream.close(() => r()));
+		}
+	});
+
+	it("serves loopback REST + OpenAPI 3.1 server with bearer auth and Host validation", async () => {
+		const stateRoot = makeTempDir();
+		const upstream = createServer((_req, res) => {
+			res.writeHead(200, { "content-type": "application/json" });
+			res.end(JSON.stringify({ id: "n1", title: "Loopback" }));
+		});
+		await new Promise<void>((r) => upstream.listen(0, "127.0.0.1", r));
+
+		const addr = upstream.address() as { port: number };
+		new SpecStore(stateRoot).save(makeSpec(`http://127.0.0.1:${addr.port}`));
+
+		const srv = await startHttpServer({
+			stateRoot,
+			allowLocal: true,
+			bearerToken: "test-session-token-1234",
+		});
+
+		try {
+			const liveRes = await fetch(`${srv.url}/healthz/live`);
+			expect(liveRes.status).toBe(200);
+
+			const unauthRes = await fetch(`${srv.url}/specs`);
+			expect(unauthRes.status).toBe(401);
+
+			const spoofStatus = await new Promise<number>((resolve, reject) => {
+				const req = httpRequest(
+					{
+						host: "127.0.0.1",
+						port: srv.port,
+						path: "/healthz/live",
+						method: "GET",
+						headers: { Host: "evil.example.com" },
+					},
+					(res) => resolve(res.statusCode ?? 0),
+				);
+				req.on("error", reject);
+				req.end();
+			});
+			expect(spoofStatus).toBe(403);
+
+			const authHeaders = { Authorization: `Bearer ${srv.bearerToken}` };
+			const openapiRes = await fetch(`${srv.url}/openapi.json`, {
+				headers: authHeaders,
+			});
+			expect(openapiRes.status).toBe(200);
+			const openapi = (await openapiRes.json()) as {
+				openapi: string;
+				paths: Record<string, unknown>;
+			};
+			expect(openapi.openapi).toBe("3.1.0");
+			expect(openapi.paths["/call"]).toBeDefined();
+
+			const callRes = await fetch(`${srv.url}/call`, {
+				method: "POST",
+				headers: { ...authHeaders, "content-type": "application/json" },
+				body: JSON.stringify({
+					specId: "notes-api",
+					opId: "listNotes",
+					args: {},
+				}),
+			});
+			expect(callRes.status).toBe(200);
+			const callEnv = (await callRes.json()) as { ok: boolean; data: unknown };
+			expect(callEnv.ok).toBe(true);
+			expect(callEnv.data).toEqual({ id: "n1", title: "Loopback" });
+
+			const badUriRes = await fetch(`${srv.url}/specs/%ZZ`, {
+				headers: authHeaders,
+			});
+			expect(badUriRes.status).toBe(400);
+
+			const writeBypassRes = await fetch(`${srv.url}/call`, {
+				method: "POST",
+				headers: { ...authHeaders, "content-type": "application/json" },
+				body: JSON.stringify({
+					specId: "notes-api",
+					opId: "createNote",
+					args: { body: { title: "nope" } },
+					allowWrites: true,
+				}),
+			});
+			expect(writeBypassRes.status).toBe(200);
+			const writeBypassEnv = (await writeBypassRes.json()) as {
+				ok: boolean;
+				code: string;
+			};
+			expect(writeBypassEnv.ok).toBe(false);
+			expect(writeBypassEnv.code).toBe("WRITE_NOT_ALLOWED");
+		} finally {
+			await srv.close();
+			await new Promise<void>((r) => upstream.close(() => r()));
+		}
+	});
+
+	it("executes CLI commands (ingest, grade, diff --fail-on-breaking, call write-safety, compile, vault)", async () => {
+		const workDir = makeTempDir();
+		const stateRoot = join(workDir, "state");
+		const openapiPath = join(workDir, "openapi.json");
+		writeFileSync(
+			openapiPath,
+			JSON.stringify({
+				openapi: "3.0.3",
+				info: { title: "CLI Test API", version: "1.0.0" },
+				servers: [{ url: "https://api.example.com" }],
+				paths: {
+					"/items": {
+						get: {
+							operationId: "listItems",
+							summary: "List items",
+							description: "List all items from the catalog endpoint.",
+							responses: { "200": { description: "OK" } },
+						},
+						post: {
+							operationId: "createItem",
+							summary: "Create item",
+							description: "Create a new item in the catalog endpoint.",
+							responses: { "201": { description: "Created" } },
+						},
+					},
+				},
+			}),
+			"utf8",
+		);
+
+		const captureIo = () => {
+			let out = "";
+			let err = "";
+			return {
+				io: {
+					stdout: (s: string) => {
+						out += s;
+					},
+					stderr: (s: string) => {
+						err += s;
+					},
+				},
+				getOut: () => out,
+				getErr: () => err,
+			};
+		};
+
+		const c1 = captureIo();
+		const code1 = await runCli(
+			[
+				"node",
+				"apigraft",
+				"ingest",
+				openapiPath,
+				"--spec-id",
+				"cli-items",
+				"--state-root",
+				stateRoot,
+				"--json",
+			],
+			c1.io,
+		);
+		expect(code1).toBe(0);
+		expect(JSON.parse(c1.getOut()).specId).toBe("cli-items");
+
+		const c2 = captureIo();
+		const code2 = await runCli(
+			[
+				"node",
+				"apigraft",
+				"call",
+				"cli-items",
+				"createItem",
+				"--state-root",
+				stateRoot,
+				"--json",
+			],
+			c2.io,
+		);
+		expect(code2).toBe(4);
+		expect(JSON.parse(c2.getErr()).code).toBe("WRITE_NOT_ALLOWED");
+
+		const compileOut = join(workDir, "compiled-mcp");
+		const c3 = captureIo();
+		const code3 = await runCli(
+			[
+				"node",
+				"apigraft",
+				"compile",
+				"cli-items",
+				"--target",
+				"mcp-ts",
+				"--out",
+				compileOut,
+				"--state-root",
+				stateRoot,
+				"--json",
+			],
+			c3.io,
+		);
+		expect(code3).toBe(0);
+
+		const c4 = captureIo();
+		const code4 = await runCli(
+			[
+				"node",
+				"apigraft",
+				"grade",
+				compileOut,
+				"--min-score",
+				"90",
+				"--format",
+				"json",
+			],
+			c4.io,
+		);
+		expect(code4).toBe(0);
+		expect(JSON.parse(c4.getOut()).score).toBeGreaterThanOrEqual(90);
+
+		// Save a breaking revision 2 and test diff --fail-on-breaking exit code 3
+		const store = new SpecStore(stateRoot);
+		const rev1 = store.load("cli-items");
+		store.save({
+			...rev1,
+			operations: rev1.operations.slice(0, 1),
+		});
+		const c5 = captureIo();
+		const code5 = await runCli(
+			[
+				"node",
+				"apigraft",
+				"diff",
+				"cli-items",
+				"--from",
+				"1",
+				"--to",
+				"2",
+				"--fail-on-breaking",
+				"--state-root",
+				stateRoot,
+				"--json",
+			],
+			c5.io,
+		);
+		expect(code5).toBe(3);
+
+		const c6 = captureIo();
+		const code6 = await runCli(
+			[
+				"node",
+				"apigraft",
+				"vault",
+				"list",
+				"--state-root",
+				stateRoot,
+				"--json",
+			],
+			c6.io,
+		);
+		expect(code6).toBe(0);
+		expect(JSON.parse(c6.getOut()).refs).toEqual([]);
+	});
+
+	it("reports version cleanly via runCli --version", async () => {
+		let out = "";
+		const code = await runCli(["node", "apigraft", "--version"], {
+			stdout: (s) => {
+				out += s;
+			},
+			stderr: () => {},
+		});
+		expect(code).toBe(0);
+		expect(out.trim()).toBe("0.1.0");
+	});
+});
