@@ -101,3 +101,5 @@ Graft a live self-healing API, typed SDK, and graded MCP server onto any authori
 | `B-003` | Feature | Additional typed SDK emitters (Go, Rust, Java, C#)                                                 | Medium / User demand beyond `sdk-ts` and `sdk-py`            | Track A                    |
 | `B-004` | Feature | Additional static codebase route analyzers (Go Gin/Echo, Rust Axum/Actix, Java Spring, Ruby Rails) | Medium / Demand for non-TS/Python backend scanning           | Track A                    |
 | `B-005` | Feature | Protobuf / gRPC `.proto` ingestion and MCP compilation                                             | Low / Demand for gRPC service wrapping                       | Track A                    |
+| `B-006` | Feature | Expose `--agent` + provider/model flags on `apigraft eval` CLI command (`src/eval/agent.ts` ready)   | Low / After Cycle 1 Phase 4 polish                           | Track A                    |
+| `B-007` | Feature | Expose `--stdio <cmd>` flag on `apigraft grade` CLI command (`loadFromStdio` ready)                  | Low / After Cycle 1 Phase 4 polish                           | Track A                    |

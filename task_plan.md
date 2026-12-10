@@ -83,7 +83,7 @@
 - [x] **Slice 9: Built-in MCP Server, Loopback REST/OpenAPI Server, Full CLI & Agent Skill** (`src/server/{mcp-server,http-server}.ts`, `src/cli-commands.ts`, `src/cli.ts`, `src/index.ts`, `skills/apigraft/SKILL.md` — 5 code files + skill)
   - _Consumes:_ Slices 1–8.
   - _Produces:_ Built-in `apigraft mcp` (`>= 90/100` self-grade), loopback `apigraft serve` (`127.0.0.1`, `/healthz/*`, `/openapi.json`, bearer auth), full CLI commands, library exports, Agent Skill.
-- [ ] Pre-Checkpoint Convergence Audit (`Converged` logged in `progress.md`)
+- [x] Pre-Checkpoint Convergence Audit (`Converged` logged in `progress.md`)
 
 ---
 
