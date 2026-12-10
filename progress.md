@@ -88,3 +88,9 @@
 - **Adversarial Review:** Caught and fixed `detectChallengeOrAuthWall` on XHR/sub-resource responses, `page.route` SSRF validation on redirects/sub-requests, aborted HAR `status: 0` filtering, `pathname`-only static asset filtering (`?file=avatar.png`), `learnOperationFromExamples` multi-example shape consistency + mixed-status bucket resilience, and added `captureAndLearn`/`cdpUrl`/XHR/redirect tests. Guard the Bar: 0 violations.
 - **Verification:** `pnpm run check` passed (`biome check .` 43 files, 0 warnings/errors; `tsc --noEmit` 0 errors; `vitest run` 28/28 tests passed; `tsup` ESM + DTS build succeeded).
 - **Status:** `Batch 2 (Slices 3–4) Complete — Stopped at Slice-Batch Checkpoint`
+
+### Slice 5: Tiered Self-Healing Runtime
+
+- **Files:** `architecture/runtime.md`, `src/runtime/projection.ts`, `src/runtime/rate-limit.ts`, `src/runtime/healer.ts`, `src/runtime/executor.ts`, `src/runtime/index.ts`, `tests/runtime.test.ts`
+- **Adversarial Review:** Caught and fixed read-only `UPSTREAM_TIMEOUT` `retryable: true` vs. write `retryable: false`, `cookie` param injection, failed-heal `heal` envelope metadata preservation, Tier 3 `matchingExchange` path-template matching, HTTP `204`/`205` empty-body handling, trailing-slash `baseUrl` normalization in `healer.ts`, `CursorStore` `maxBytes < 64` cap, and `__proto__`/`constructor`/`prototype` guard in `projectFields`. Guard the Bar: 0 violations.
+- **Verification:** `pnpm run check` passed (`biome check .` 50 files, 0 warnings/errors; `tsc --noEmit` 0 errors; `vitest run` 35/35 tests passed; `tsup` ESM + DTS build succeeded).

@@ -1,0 +1,621 @@
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+	ApigraftError,
+	CallEnvelopeSchema,
+} from "../src/contracts/envelopes.js";
+import type { GraftSpec } from "../src/contracts/graft-spec.js";
+import type {
+	BrowserLoader,
+	BrowserNetworkResponseLike,
+} from "../src/learn/index.js";
+import {
+	CursorStore,
+	createRuntimeContext,
+	executeCall,
+	OriginRateLimiter,
+} from "../src/runtime/index.js";
+import { SealedVault } from "../src/security/vault.js";
+
+const tempDirs: string[] = [];
+const servers: Server[] = [];
+
+function makeTempDir(prefix: string): string {
+	const dir = mkdtempSync(join(tmpdir(), prefix));
+	tempDirs.push(dir);
+	return dir;
+}
+
+async function startTestServer(
+	handler: (
+		req: import("node:http").IncomingMessage,
+		res: import("node:http").ServerResponse,
+	) => void,
+): Promise<{ url: string; server: Server }> {
+	const server = createServer(handler);
+	servers.push(server);
+	await new Promise<void>((resolve) =>
+		server.listen(0, "127.0.0.1", () => resolve()),
+	);
+	const address = server.address();
+	const port = typeof address === "object" && address ? address.port : 0;
+	return { url: `http://127.0.0.1:${port}`, server };
+}
+
+afterEach(async () => {
+	while (tempDirs.length > 0) {
+		const dir = tempDirs.pop();
+		if (dir) {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	}
+	while (servers.length > 0) {
+		const server = servers.pop();
+		if (server) {
+			await new Promise<void>((resolve) => server.close(() => resolve()));
+		}
+	}
+});
+
+function buildSpec(
+	baseUrl: string,
+	overrides: Partial<GraftSpec> = {},
+): GraftSpec {
+	const now = new Date().toISOString();
+	return {
+		schemaVersion: "1.0.0",
+		specId: "runtime-test",
+		name: "Runtime Test",
+		title: "Runtime Test API",
+		description: "Test specification for runtime execution.",
+		version: "1.0.0",
+		revision: 1,
+		createdAt: now,
+		updatedAt: now,
+		source: {
+			kind: "brief",
+			locator: "brief.yaml",
+			contentHash: "sha256:0123456789abcdef0123456789abcdef",
+		},
+		baseUrl,
+		auth: { kind: "none", authRef: null },
+		operations: [
+			{
+				opId: "listItems",
+				resource: "item",
+				action: "list",
+				summary: "List items",
+				description: "List items from the local test server.",
+				method: "GET",
+				pathTemplate: "/v1/items",
+				params: [],
+				extraction: { rootPointer: "/data", compactFields: ["id", "name"] },
+				annotations: {
+					readOnlyHint: true,
+					destructiveHint: false,
+					idempotentHint: true,
+					openWorldHint: true,
+				},
+				examples: [],
+			},
+			{
+				opId: "createItem",
+				resource: "item",
+				action: "create",
+				summary: "Create item",
+				description: "Create a new item on the local test server.",
+				method: "POST",
+				pathTemplate: "/v1/items",
+				params: [],
+				extraction: { rootPointer: "", compactFields: [] },
+				annotations: {
+					readOnlyHint: false,
+					destructiveHint: false,
+					idempotentHint: false,
+					openWorldHint: true,
+				},
+				examples: [],
+			},
+		],
+		toolGroups: [],
+		...overrides,
+	};
+}
+
+describe("Slice 5: Tiered Self-Healing Runtime", () => {
+	it("executes Tier 1 reads, projects --fields, caps >maxBytes via CursorStore, and expires stale cursors", async () => {
+		const bigPayload = Array.from({ length: 40 }, (_, i) => ({
+			id: String(i + 1),
+			name: `Item ${i + 1}`,
+			extra: "x".repeat(40),
+		}));
+		const { url } = await startTestServer((_req, res) => {
+			res.writeHead(200, { "content-type": "application/json" });
+			res.end(JSON.stringify({ data: bigPayload }));
+		});
+
+		const stateRoot = makeTempDir("apigraft-rt-proj-");
+		const ctx = createRuntimeContext({ stateRoot, allowLocal: true });
+		ctx.store.save(buildSpec(url));
+
+		const env = await executeCall(
+			{
+				specId: "runtime-test",
+				opId: "listItems",
+				args: {},
+				fields: ["id", "name"],
+				maxBytes: 300,
+			},
+			ctx,
+		);
+
+		expect(() => CallEnvelopeSchema.parse(env)).not.toThrow();
+		expect(env.ok).toBe(true);
+		expect(env.tier).toBe(1);
+		expect(env.truncated).toBe(true);
+		expect(env.cursorId).toBeTruthy();
+
+		const full = ctx.cursors.readCursor(env.cursorId ?? "");
+		expect(Array.isArray(full)).toBe(true);
+		expect((full as Array<Record<string, unknown>>)[0]).toEqual({
+			id: "1",
+			name: "Item 1",
+		});
+
+		let now = 1_000_000;
+		const expiringStore = new CursorStore(stateRoot, {
+			ttlMs: 1_000,
+			nowFn: () => now,
+		});
+		const saved = expiringStore.capAndStore({ hello: "world" }, 5);
+		expect(saved.truncated).toBe(true);
+		now += 2_000;
+		expect(() => expiringStore.readCursor(saved.cursorId ?? "")).toThrowError(
+			ApigraftError,
+		);
+	});
+
+	it("computes --changes snapshot diffs across consecutive calls", async () => {
+		let callNum = 0;
+		const { url } = await startTestServer((_req, res) => {
+			callNum++;
+			res.writeHead(200, { "content-type": "application/json" });
+			if (callNum === 1) {
+				res.end(
+					JSON.stringify({
+						data: { count: 1, removedKey: "bye", status: "pending" },
+					}),
+				);
+			} else {
+				res.end(
+					JSON.stringify({
+						data: { count: 2, addedKey: "hi", status: "pending" },
+					}),
+				);
+			}
+		});
+
+		const stateRoot = makeTempDir("apigraft-rt-changes-");
+		const ctx = createRuntimeContext({ stateRoot, allowLocal: true });
+		ctx.store.save(buildSpec(url));
+
+		const first = await executeCall(
+			{ specId: "runtime-test", opId: "listItems", args: {}, changes: true },
+			ctx,
+		);
+		expect(first.changes).toEqual({ added: [], removed: [], modified: [] });
+
+		const second = await executeCall(
+			{ specId: "runtime-test", opId: "listItems", args: {}, changes: true },
+			ctx,
+		);
+		expect(second.changes).toEqual({
+			added: [{ key: "addedKey", value: "hi" }],
+			removed: [{ key: "removedKey", value: "bye" }],
+			modified: [{ key: "count", before: 1, after: 2 }],
+		});
+	});
+
+	it("enforces WRITE_NOT_ALLOWED and never auto-retries timed-out mutations", async () => {
+		let hits = 0;
+		const { url } = await startTestServer((req, res) => {
+			hits++;
+			if (req.url === "/v1/slow") {
+				// Leave socket open until timeout
+				return;
+			}
+			res.writeHead(201, { "content-type": "application/json" });
+			res.end(JSON.stringify({ created: true }));
+		});
+
+		const stateRoot = makeTempDir("apigraft-rt-write-");
+		const ctx = createRuntimeContext({
+			stateRoot,
+			allowLocal: true,
+			timeoutMs: 80,
+		});
+		const spec = buildSpec(url);
+		spec.operations.push({
+			opId: "slowWrite",
+			resource: "item",
+			action: "create",
+			summary: "Slow write",
+			description: "Slow mutating endpoint that times out.",
+			method: "POST",
+			pathTemplate: "/v1/slow",
+			params: [],
+			extraction: { rootPointer: "", compactFields: [] },
+			annotations: {
+				readOnlyHint: false,
+				destructiveHint: false,
+				idempotentHint: false,
+				openWorldHint: true,
+			},
+			examples: [],
+		});
+		ctx.store.save(spec);
+
+		const blocked = await executeCall(
+			{ specId: "runtime-test", opId: "createItem", args: {} },
+			ctx,
+		);
+		expect(blocked.ok).toBe(false);
+		expect(blocked.code).toBe("WRITE_NOT_ALLOWED");
+		expect(hits).toBe(0);
+
+		const allowed = await executeCall(
+			{
+				specId: "runtime-test",
+				opId: "createItem",
+				args: {},
+				allowWrites: true,
+			},
+			ctx,
+		);
+		expect(allowed.ok).toBe(true);
+		expect(allowed.data).toEqual({ created: true });
+		expect(hits).toBe(1);
+
+		const timedOut = await executeCall(
+			{
+				specId: "runtime-test",
+				opId: "slowWrite",
+				args: {},
+				allowWrites: true,
+			},
+			ctx,
+		);
+		expect(timedOut.ok).toBe(false);
+		expect(timedOut.code).toBe("UPSTREAM_TIMEOUT");
+		expect(timedOut.error?.retryable).toBe(false);
+		expect(timedOut.heal).toBeNull();
+		expect(hits).toBe(2);
+	});
+
+	it("injects SealedVault credentials and writes pre-redacted JSONL runtime logs", async () => {
+		let receivedAuth = "";
+		const { url } = await startTestServer((req, res) => {
+			receivedAuth = String(req.headers.authorization ?? "");
+			res.writeHead(200, { "content-type": "application/json" });
+			res.end(JSON.stringify({ data: { ok: true } }));
+		});
+
+		const stateRoot = makeTempDir("apigraft-rt-vault-");
+		const vault = new SealedVault(stateRoot, "test-passphrase");
+		vault.set("svc_bearer", { token: "super_secret_vault_token_999" });
+
+		const ctx = createRuntimeContext({
+			stateRoot,
+			vault,
+			allowLocal: true,
+		});
+		ctx.store.save(
+			buildSpec(url, {
+				auth: {
+					kind: "bearer",
+					authRef: "svc_bearer",
+					headerName: "Authorization",
+				},
+			}),
+		);
+
+		const res = await executeCall(
+			{ specId: "runtime-test", opId: "listItems", args: {} },
+			ctx,
+		);
+		expect(res.ok).toBe(true);
+		expect(receivedAuth).toBe("Bearer super_secret_vault_token_999");
+		expect(existsSync(ctx.logger.logPath)).toBe(true);
+		const logText = readFileSync(ctx.logger.logPath, "utf8");
+		expect(logText).not.toContain("super_secret_vault_token_999");
+	});
+
+	it("enforces OriginRateLimiter bursts and maxAgeMs TTL cache", async () => {
+		let hits = 0;
+		const { url } = await startTestServer((_req, res) => {
+			hits++;
+			res.writeHead(200, { "content-type": "application/json" });
+			res.end(JSON.stringify({ data: { hit: hits } }));
+		});
+
+		const stateRoot = makeTempDir("apigraft-rt-cache-");
+		const ctx = createRuntimeContext({ stateRoot, allowLocal: true });
+		ctx.store.save(buildSpec(url));
+
+		const first = await executeCall(
+			{ specId: "runtime-test", opId: "listItems", args: {}, maxAgeMs: 5_000 },
+			ctx,
+		);
+		const second = await executeCall(
+			{ specId: "runtime-test", opId: "listItems", args: {}, maxAgeMs: 5_000 },
+			ctx,
+		);
+		expect(first.data).toEqual({ hit: 1 });
+		expect(second.data).toEqual({ hit: 1 });
+		expect(hits).toBe(1);
+
+		const limiter = new OriginRateLimiter({ capacity: 1, refillPerSec: 0 });
+		limiter.consume("https://example.com");
+		expect(() => limiter.consume("https://example.com")).toThrowError(
+			ApigraftError,
+		);
+	});
+
+	it("heals drifted read operations via Tier 2 rescan and Tier 3 browser capture with atomic revision promotion", async () => {
+		const { url } = await startTestServer((req, res) => {
+			if (req.url === "/v1/old-items") {
+				res.writeHead(404, { "content-type": "application/json" });
+				res.end(JSON.stringify({ error: "not found" }));
+				return;
+			}
+			if (req.url === "/") {
+				res.writeHead(200, { "content-type": "text/html" });
+				res.end('<html><script>fetch("/v2/items")</script></html>');
+				return;
+			}
+			if (req.url === "/v2/items") {
+				res.writeHead(200, { "content-type": "application/json" });
+				res.end(JSON.stringify({ data: [{ id: "h1", name: "Healed" }] }));
+				return;
+			}
+			res.writeHead(404);
+			res.end();
+		});
+
+		const stateRoot = makeTempDir("apigraft-rt-heal2-");
+		const ctx = createRuntimeContext({ stateRoot, allowLocal: true });
+		const spec = buildSpec(url);
+		if (spec.operations[0]) {
+			spec.operations[0].pathTemplate = "/v1/old-items";
+		}
+		ctx.store.save(spec);
+
+		const healed2 = await executeCall(
+			{ specId: "runtime-test", opId: "listItems", args: {}, maxTier: 2 },
+			ctx,
+		);
+		expect(healed2.ok).toBe(true);
+		expect(healed2.tier).toBe(2);
+		expect(healed2.specRevision).toBe(2);
+		expect(healed2.heal).toEqual({
+			attempted: true,
+			succeeded: true,
+			previousRevision: 1,
+			newRevision: 2,
+			strategy: "tier2-rescan",
+		});
+		expect(ctx.store.load("runtime-test").operations[0]?.pathTemplate).toBe(
+			"/v2/items",
+		);
+
+		// Tier 3 browser fallback when Tier 2 finds no candidate
+		const { url: url3 } = await startTestServer((req, res) => {
+			if (req.url === "/v1/old-items") {
+				res.writeHead(404);
+				res.end();
+				return;
+			}
+			if (req.url === "/") {
+				res.writeHead(200, { "content-type": "text/html" });
+				res.end("<html><body>Empty shell</body></html>");
+				return;
+			}
+			if (req.url === "/v3/items") {
+				res.writeHead(200, { "content-type": "application/json" });
+				res.end(
+					JSON.stringify({ data: [{ id: "b1", name: "BrowserHealed" }] }),
+				);
+				return;
+			}
+			res.writeHead(404);
+			res.end();
+		});
+
+		const fakeLoader: BrowserLoader = async () => ({
+			chromium: {
+				launch: async () => ({
+					newContext: async () => ({
+						newPage: async () => {
+							const handlers: Record<
+								string,
+								Array<(res: BrowserNetworkResponseLike) => void>
+							> = {};
+							return {
+								on: (
+									event: "response",
+									cb: (res: BrowserNetworkResponseLike) => void,
+								) => {
+									handlers[event] = handlers[event] ?? [];
+									handlers[event].push(cb);
+								},
+								goto: async (targetUrl: string) => {
+									for (const cb of handlers.response ?? []) {
+										cb({
+											status: () => 200,
+											url: () => `${url3}/v3/items`,
+											headers: () => ({ "content-type": "application/json" }),
+											request: () => ({
+												method: () => "GET",
+												headers: () => ({}),
+												postData: () => null,
+											}),
+											text: async () =>
+												JSON.stringify({
+													data: [{ id: "b1", name: "BrowserHealed" }],
+												}),
+										});
+									}
+									return {
+										status: () => 200,
+										url: () => targetUrl,
+										headers: () => ({ "content-type": "text/html" }),
+										text: async () => "<html></html>",
+									};
+								},
+								close: async () => {},
+							};
+						},
+						close: async () => {},
+					}),
+					close: async () => {},
+				}),
+				connectOverCDP: async () => {
+					throw new Error("unused");
+				},
+			},
+		});
+
+		const stateRoot3 = makeTempDir("apigraft-rt-heal3-");
+		const ctx3 = createRuntimeContext({
+			stateRoot: stateRoot3,
+			allowLocal: true,
+			browserLoader: fakeLoader,
+		});
+		const spec3 = buildSpec(url3);
+		if (spec3.operations[0]) {
+			spec3.operations[0].pathTemplate = "/v1/old-items";
+		}
+		ctx3.store.save(spec3);
+
+		const healed3 = await executeCall(
+			{ specId: "runtime-test", opId: "listItems", args: {}, maxTier: 3 },
+			ctx3,
+		);
+		expect(healed3.ok).toBe(true);
+		expect(healed3.tier).toBe(3);
+		expect(healed3.specRevision).toBe(2);
+		expect(healed3.heal?.strategy).toBe("tier3-browser");
+	});
+
+	it("handles 204 No Content, cookie params, retryable read timeouts, failed heal metadata, and prototype safety", async () => {
+		let receivedCookie = "";
+		const { url } = await startTestServer((req, res) => {
+			if (req.url === "/v1/items") {
+				receivedCookie = String(req.headers.cookie ?? "");
+				res.writeHead(204);
+				res.end();
+				return;
+			}
+			if (req.url === "/v1/slow-read") {
+				return;
+			}
+			res.writeHead(404);
+			res.end();
+		});
+
+		const stateRoot = makeTempDir("apigraft-rt-edge-");
+		const ctx = createRuntimeContext({
+			stateRoot,
+			allowLocal: true,
+			timeoutMs: 80,
+		});
+		const spec = buildSpec(url);
+		if (spec.operations[0]) {
+			spec.operations[0].params = [
+				{
+					name: "session_id",
+					location: "cookie",
+					required: true,
+					description: "Session cookie param",
+					schema: { type: "string" },
+				},
+			];
+		}
+		spec.operations.push(
+			{
+				opId: "slowRead",
+				resource: "item",
+				action: "get",
+				summary: "Slow read",
+				description: "Read-only endpoint that times out.",
+				method: "GET",
+				pathTemplate: "/v1/slow-read",
+				params: [],
+				extraction: { rootPointer: "", compactFields: [] },
+				annotations: {
+					readOnlyHint: true,
+					destructiveHint: false,
+					idempotentHint: true,
+					openWorldHint: true,
+				},
+				examples: [],
+			},
+			{
+				opId: "missingRead",
+				resource: "missing",
+				action: "get",
+				summary: "Missing read",
+				description: "Missing endpoint where heal fails.",
+				method: "GET",
+				pathTemplate: "/v1/missing",
+				params: [],
+				extraction: { rootPointer: "", compactFields: [] },
+				annotations: {
+					readOnlyHint: true,
+					destructiveHint: false,
+					idempotentHint: true,
+					openWorldHint: true,
+				},
+				examples: [],
+			},
+		);
+		ctx.store.save(spec);
+
+		const noContentRes = await executeCall(
+			{
+				specId: "runtime-test",
+				opId: "listItems",
+				args: { session_id: "abc123" },
+				fields: ["__proto__.polluted", "id"],
+			},
+			ctx,
+		);
+		expect(noContentRes.ok).toBe(true);
+		expect(noContentRes.data).toBeNull();
+		expect(receivedCookie).toBe("session_id=abc123");
+		expect(({} as { polluted?: unknown }).polluted).toBeUndefined();
+
+		const readTimeout = await executeCall(
+			{ specId: "runtime-test", opId: "slowRead", args: {} },
+			ctx,
+		);
+		expect(readTimeout.code).toBe("UPSTREAM_TIMEOUT");
+		expect(readTimeout.error?.retryable).toBe(true);
+
+		const failedHeal = await executeCall(
+			{ specId: "runtime-test", opId: "missingRead", args: {}, maxTier: 2 },
+			ctx,
+		);
+		expect(failedHeal.code).toBe("HEAL_FAILED");
+		expect(failedHeal.heal).toEqual({
+			attempted: true,
+			succeeded: false,
+			previousRevision: 1,
+			newRevision: 1,
+			strategy: null,
+		});
+	});
+});
