@@ -68,3 +68,10 @@
 - **Files:** `architecture/contracts-and-storage.md`, `src/contracts/graft-spec.ts`, `src/contracts/envelopes.ts`, `src/storage/paths.ts`, `src/storage/spec-store.ts`, `tests/contracts-storage.test.ts`
 - **Adversarial Review:** Caught and fixed `createdAt`/`updatedAt` ISO datetime validation, `http:`/`https:` `baseUrl` refinement, dangling-symlink traversal in `assertSafePath`, atomic `revPath` rollback cleanup in `SpecStore.save`, and negative-path `SpecStore` tests. Guard the Bar: 0 violations.
 - **Verification:** `pnpm run check` passed (`biome check .` 24 files, 0 warnings/errors; `tsc --noEmit` 0 errors; `vitest run` 11/11 tests passed; `tsup` ESM + DTS build succeeded).
+
+### Slice 2: Security Containment — Redaction Firewall, Vault, SSRF Guard & Logger/Budget
+
+- **Files:** `architecture/security.md`, `src/security/redaction.ts`, `src/security/vault.ts`, `src/security/ssrf.ts`, `src/security/logger.ts`, `tests/security.test.ts`
+- **Adversarial + Blind Review:** Caught and fixed IPv6 `::ffff:7f00:1` WHATWG URL normalization & uncompressed `0:0:0:0:0:0:0:1` bypass, DNS-rebinding TOCTOU (now pinned via `node:http`/`node:https` custom `lookup` + TLS SNI), `204` null-body `Response`, `x-api-key`/`x-auth-token` cross-origin redirect stripping, per-vault local `.vault.key` replacing hardcoded passphrase + `VALIDATION_ERROR` on invalid envelope, strict Zod `SpendLedgerRowSchema` + `NaN`/negative `costUsd` rejection, and `Basic`/inline header/query/`Error`/`Headers` redaction. Guard the Bar: 0 violations.
+- **Verification:** `pnpm run check` passed (`biome check .` 30 files, 0 warnings/errors; `tsc --noEmit` 0 errors; `vitest run` 15/15 tests passed; `tsup` ESM + DTS build succeeded); `ZERO_TRACES_VERIFIED`.
+- **Status:** `Batch 1 (Slices 1–2) Complete — Stopped at Slice-Batch Checkpoint`

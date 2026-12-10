@@ -58,7 +58,7 @@
   - _Consumes:_ `architecture/schemas.md`, `zod@4.6.7`.
   - _Produces:_ Single canonical Zod schemas + `z.infer` types + `z.toJSONSchema`, `ApigraftError` + exit-code map, `assertSafePath` portable containment, atomic revisioned `SpecStore`.
   - _Done Check:_ `tests/contracts-storage.test.ts` + `pnpm run check` pass; adversarial review clean.
-- [ ] **Slice 2: Security Containment — Redaction Firewall, Vault, SSRF Guard & Logger/Budget** (`src/security/redaction.ts`, `src/security/vault.ts`, `src/security/ssrf.ts`, `src/security/logger.ts` — 4 files)
+- [x] **Slice 2: Security Containment — Redaction Firewall, Vault, SSRF Guard & Logger/Budget** (`src/security/redaction.ts`, `src/security/vault.ts`, `src/security/ssrf.ts`, `src/security/logger.ts` — 4 files)
   - _Consumes:_ Slice 1 (`ApigraftError`, `VaultEnvelopeSchema`, `assertSafePath`, `GraftSpec`).
   - _Produces:_ `redactValue`/`assertNoSecretsInSpec`, `SealedVault` (`scrypt` + `aes-256-gcm`), `isBlockedIp`/`safeFetch` (connection-time IP + redirect guard), `RuntimeLogger`, `AiBudgetGuard`.
   - _Done Check:_ `tests/security.test.ts` + `pnpm run check` pass; adversarial review + blind pass clean.
