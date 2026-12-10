@@ -77,7 +77,7 @@
 - [x] **Slice 7: Multi-Target SDK/MCP Compiler & Client Installer** (`src/compile/{sdk-ts,sdk-py,mcp-ts,mcp-py,install}.ts` — 5 files)
   - _Consumes:_ Slices 1, 2, 6 (`GraftSpec`, `assertSafePath`, `gradeTools`).
   - _Produces:_ Standalone `sdk-ts`, `sdk-py`, `mcp-ts`, `mcp-py` packages (CRUD grouping, `SKILL.md`, `/.well-known/mcp.json`, `eval_cases.json`), idempotent client installer with `.bak` backup.
-- [ ] **Slice 8: Live Eval + Closed-Loop Auto-Heal & Offline Mock Sandbox** (`src/eval/{direct,agent,index}.ts`, `src/mock/server.ts` — 4 files)
+- [x] **Slice 8: Live Eval + Closed-Loop Auto-Heal & Offline Mock Sandbox** (`src/eval/{direct,agent,index}.ts`, `src/mock/server.ts` — 4 files)
   - _Consumes:_ Slices 1, 2, 5, 6 (`EvalReportSchema`, `AiBudgetGuard`, `healer`, `diffSpecs`).
   - _Produces:_ Direct + `--agent` eval runner with closed-loop `--auto-heal`, deterministic `127.0.0.1` HTTP + MCP mock server.
 - [ ] **Slice 9: Built-in MCP Server, Loopback REST/OpenAPI Server, Full CLI & Agent Skill** (`src/server/{mcp-server,http-server}.ts`, `src/cli-commands.ts`, `src/cli.ts`, `src/index.ts`, `skills/apigraft/SKILL.md` — 5 code files + skill)

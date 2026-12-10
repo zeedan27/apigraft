@@ -106,4 +106,11 @@
 
 - **Files:** `architecture/compile-and-install.md`, `src/compile/sdk-ts.ts`, `src/compile/sdk-py.ts`, `src/compile/mcp-ts.ts`, `src/compile/mcp-py.ts`, `src/compile/install.ts`, `tests/compile-install.test.ts`
 - **Adversarial Review:** Caught and fixed `mcp-ts` HTTP JSON-RPC transport (`POST /mcp` + `/healthz/live` + `/.well-known/mcp.json`), `cookie` param serialization across all 4 targets, `generateEvalCases` SDK vs. MCP expectations & `enum`/type defaults, `options.minScore` enforcement, `ensureGroupedSpec` 64-char `toolName` cap, key-order-insensitive `installMcpClientConfig` idempotency, reserved-keyword/collision-safe param identifiers, `pyproject.toml` `version` JSON-escaping, and live `sdk-ts` execution test. Guard the Bar: 0 violations.
-- **Verification:** `pnpm run check` passed (`biome check .` 63 files, 0 warnings/errors; `tsc --noEmit` 0 errors; `vitest run` 47/47 tests passed; `tsup` ESM + DTS build succeeded).
+- **Verification:** `pnpm run check` passed (`biome check .` 63 files, 0 warnings/errors; `tsc --noEmit` 0 errors; `vitest run` 47/47 tests passed; `tsup` ESM + DTS build succeeded; commit `ba389c3`).
+
+### Slice 8: Live Eval + Closed-Loop Auto-Heal & Offline Mock Sandbox
+
+- **Files:** `architecture/eval-and-mock.md`, `src/eval/direct.ts`, `src/eval/agent.ts`, `src/eval/index.ts`, `src/mock/server.ts`, `tests/eval-mock.test.ts`
+- **Adversarial Review:** Caught and fixed `runEval` `autoHeal` default `maxTier: 1` initial pass + `options.maxTier` propagation + hard-stop rethrow (`CHALLENGE_BLOCKED`/`AUTH_REQUIRED`/`SSRF_BLOCKED`), grouped `manage_<resource>` resolution in `resolveOpIdFromTool`/`runEval`/`startMockServer`, `runAgentEval` `try/catch` for `expectOk: false`, markdown-fence stripping + `ApigraftError` wrapping in `createHttpAgentProvider`, and `startMockServer` `204` empty-body semantics, JSON-RPC notification/non-object handling, top-level error handler, and HAR query-param fixture matching. Guard the Bar: 0 violations.
+- **Verification:** `pnpm run check` passed (`biome check .` 69 files, 0 warnings/errors; `tsc --noEmit` 0 errors; `vitest run` 53/53 tests passed; `tsup` ESM + DTS build succeeded).
+- **Status:** `Batch 4 (Slices 7–8) Complete — Stopped at Slice-Batch Checkpoint`
