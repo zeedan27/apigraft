@@ -216,7 +216,45 @@ export function generateSkillMd(
 	tools: McpToolDefinition[],
 ): string {
 	const envVar = authEnvVarName(spec);
+	const skillName = toSnakeCase(spec.specId).replace(/_/g, "-");
+	const cleanDescription = spec.description.replace(/\r?\n/g, " ").trim();
+	const firstOp = spec.operations[0]?.opId ?? "operation";
+	const quickStartByTarget: Record<CompileTarget, string[]> = {
+		"sdk-ts": [
+			"```ts",
+			`import { ${toPascalCase(spec.specId)}Client } from "./client.js";`,
+			`const client = new ${toPascalCase(spec.specId)}Client();`,
+			`const result = await client.${toCamelCase(firstOp)}({});`,
+			"```",
+		],
+		"sdk-py": [
+			"```python",
+			`from client import ${toPascalCase(spec.specId)}Client`,
+			`client = ${toPascalCase(spec.specId)}Client()`,
+			`result = client.${toSnakeCase(firstOp)}()`,
+			"```",
+		],
+		"mcp-ts": [
+			"```bash",
+			"npm install && npm run build && node dist/server.js",
+			"```",
+			"- Set `APIGRAFT_ALLOW_WRITES=1` to enable mutating operations, and pass `verbose: true` to return full unprojected payloads.",
+		],
+		"mcp-py": [
+			"```bash",
+			"uv run python server.py",
+			"# or: pip install -e . && python server.py",
+			"```",
+			"- Set `APIGRAFT_ALLOW_WRITES=1` to enable mutating operations, and pass `verbose=True` to return full unprojected payloads.",
+		],
+	};
+
 	const lines: string[] = [
+		"---",
+		`name: ${skillName}`,
+		`description: ${cleanDescription}`,
+		"---",
+		"",
 		`# ${spec.title} (${target})`,
 		"",
 		spec.description,
@@ -229,6 +267,10 @@ export function generateSkillMd(
 				: "None"
 		}`,
 		"- **Write Safety:** Mutating operations require explicit opt-in (`APIGRAFT_ALLOW_WRITES=1` for MCP servers).",
+		"",
+		"## Quick Start",
+		"",
+		...quickStartByTarget[target],
 		"",
 		"## Available Tools / Operations",
 		"",

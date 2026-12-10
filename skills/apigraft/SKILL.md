@@ -26,6 +26,17 @@ description: Use when turning websites, OpenAPI/GraphQL specs, HAR captures, or 
 4. **Offline Mock & Closed-Loop Auto-Heal Eval:**
    - Start deterministic loopback mock: `apigraft mock --spec <specId> --port 4010`
    - Run eval with auto-heal: `apigraft eval <specId> ./eval_cases.json --auto-heal --json`
+5. **Built-in MCP & Loopback Server:**
+   - Built-in MCP server (stdio or loopback HTTP): `apigraft mcp --transport stdio` or `apigraft mcp --transport http --port 4020`
+   - Loopback REST + OpenAPI 3.1 server: `apigraft serve --port 4030`
+
+## Exit Codes
+
+- `0`: OK
+- `1`: Runtime, upstream, or internal error (`RATE_LIMITED`, `UPSTREAM_TIMEOUT`, `SCHEMA_DRIFT`, `HEAL_FAILED`, `INTERNAL_ERROR`)
+- `2`: Validation, missing spec/operation, or CLI usage error (`VALIDATION_ERROR`, `SPEC_NOT_FOUND`, `OP_NOT_FOUND`)
+- `3`: Breaking contract diff detected (`BREAKING_DIFF` with `--fail-on-breaking`)
+- `4`: Policy or security block (`WRITE_NOT_ALLOWED`, `AUTH_REQUIRED`, `CHALLENGE_BLOCKED`, `SSRF_BLOCKED`, `PATH_VIOLATION`, `BUDGET_EXCEEDED`)
 
 ## Safety Rules
 

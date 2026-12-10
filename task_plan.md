@@ -87,9 +87,18 @@
 
 ---
 
-## Macro Blueprint (High-Level Phases 4–5 — Detailed Per Phase Entry)
+## Phase 4: P — Polish (Refinement, Ergonomics & Quality Gates)
 
-- **Phase 4: P — Polish (Refinement, Ergonomics & Quality Gates)**
-  - Refine CLI help/error `nextStep` messages, `--json` output consistency, generated `SKILL.md` clarity, built-in `apigraft mcp` self-grade (`>= 90 / 100`), and negative-path error clarity.
+- [x] **Step 1:** Expand Phase 4 checklist in `task_plan.md`
+- [x] **Step 2:** Polish CLI cold-start latency (`<= 500 ms` via lazy dynamic subcommand imports), strict integer/enum flag validation with actionable `nextStep`, consistent `--json` error envelopes for `CommanderError`, and root help quick-start + exit-code legend (`src/cli-commands.ts`)
+- [x] **Step 3:** Polish generated `SKILL.md` YAML frontmatter + target-specific quick-start snippets (`src/compile/sdk-ts.ts`) and repo `skills/apigraft/SKILL.md`
+- [x] **Step 4:** Add Phase 4 regression tests (`tests/polish-phase4.test.ts`) covering negative-path flag validation, `CommanderError --json`, root `--help`, `generateSkillMd` targets, and `BUILTIN_MCP_TOOLS` `100/100` (`A+`) self-grade
+- [x] **Step 5:** Verify `pnpm run check`, 3-run `node dist/cli.js --help` cold-start benchmark (`<= 500 ms`), live CLI smoke commands, and zero-trace clean-room scan
+- [x] **Step 6:** Flush `task_plan.md`, `progress.md`, and `AGENTS.md`, commit named files, and stop at Phase 4 Checkpoint
+
+---
+
+## Macro Blueprint (High-Level Phase 5 — Detailed Upon Phase Entry)
+
 - **Phase 5: E — Execution (Gate 2, CI/CD & Handoff)**
   - Satisfy Gate 2 Production Readiness checklist (canonical `pnpm run check`, secret scan, live negative-path runtime + JSONL log proof, GitHub Actions CI with 40-char pinned SHAs, Co-Pilot Live Verification on `--cdp` user Chrome attach, and finalized `architecture/maintenance.md`).

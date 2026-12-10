@@ -130,3 +130,18 @@
   - **Clean-Room & Secrets:** `ZERO_TRACES_VERIFIED`; `git ls-files .env*` shows only `.env.example`.
   - **Canonical Check:** `pnpm run check` passed (`biome check .` 75 files, `tsc --noEmit` 0 errors, `vitest run` 58/58 tests across 10 files, `tsup` ESM + DTS build succeeded; Slice 9 commit `f8ac434`).
 - **Status:** `Phase 3 Complete — Stopped at Phase 3 Checkpoint (Awaiting User Sign-Off for Phase 4)`
+
+## Cycle 1 — Phase 4: Polish (Refinement, Ergonomics & Quality Gates)
+
+- **Timestamp:** 2026-12-10
+- **Changes:**
+  - `src/cli-commands.ts`: Lazy-loaded heavy subcommand imports inside `.action(...)`, replaced raw Commander `Number` coercion with `parseIntOption` + range/enum checks and actionable `nextStep`, added `program.exitOverride()` before subcommand registration + `--json` `CommanderError` JSON envelope, added `--json` option to `grade`/`mcp`, added `existsSync` checks for `learn`/`mock --har`, and added root `--help` Quick Start + Exit Codes legend.
+  - `src/compile/sdk-ts.ts`: Added clean YAML frontmatter and target-specific `## Quick Start` snippets (`sdk-ts`, `sdk-py`, `mcp-ts`, `mcp-py`) to `generateSkillMd`.
+  - `skills/apigraft/SKILL.md`: Added Built-in MCP & Loopback Server workflow and Exit Codes reference.
+  - `tests/polish-phase4.test.ts`: Added 5 regression tests for negative-path CLI validation, `CommanderError --json`, root `--help`, `generateSkillMd` targets, and `BUILTIN_MCP_TOOLS` `100/100` (`A+`) self-grade.
+- **Verification:**
+  - `pnpm run check` passed (`biome check .` 76 files, 0 errors/warnings; `tsc --noEmit` 0 errors; `vitest run` 63/63 tests across 11 files; `tsup` ESM + DTS build succeeded).
+  - Cold-start benchmark (`node dist/cli.js --help`, 3 runs): `200.86 ms`, `192.26 ms`, `181.79 ms` (well below `<= 500 ms` threshold; down from `~480 ms`).
+  - Live CLI negative-path smoke (`node dist/cli.js diff missing --from abc --to 2 --json`): emitted structured `VALIDATION_ERROR` JSON with `nextStep` and `EXIT=2`.
+  - Built-in MCP self-grade: `score: 100`, `letterGrade: "A+"`, `findings: []` (`988` estimated tokens across 6 tools).
+- **Status:** `Phase 4 Complete — Stopped at Phase 4 Checkpoint (Awaiting User Sign-Off for Phase 5)`
