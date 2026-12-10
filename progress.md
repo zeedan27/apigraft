@@ -52,3 +52,19 @@
   - Compiled CLI smoke: `node dist/cli.js --version` → `0.1.0`
   - Zero-trace clean-room scan: passed (`ZERO_TRACES_VERIFIED`)
 - **Status:** `Phase 2 Complete — Awaiting User Confirmation for Phase 3`
+
+## Cycle 1 — Phase 3: Pre-Build Consistency Audit
+
+- **Timestamp:** 2026-12-10
+- **Scope:** Read-only cross-artifact check across `AGENTS.md`, `findings.md`, `architecture/schemas.md`, `architecture/decisions.md`, and the 9-slice `task_plan.md`.
+- **Findings:**
+  - `CRITICAL`: `0` (all 9 slices `<= 5` code files; zero external repo traces; single Zod artifact; protected configs untouched).
+  - `HIGH`: `0` (all CLI commands, 16 grader rules `G01`–`G16`, 12-layer standards, and 7 threat mitigations map cleanly to acyclic seams `1 -> 2 -> {3,4,6} -> 5 -> {7,8} -> 9`).
+  - `MEDIUM`: `0` (no unmapped slices or cross-artifact drift).
+- **Status:** `Consistency Audit Passed — Proceeding to Batch 1 (Slices 1 & 2)`
+
+### Slice 1: Canonical Contracts, Error Envelopes & Atomic Spec Store
+
+- **Files:** `architecture/contracts-and-storage.md`, `src/contracts/graft-spec.ts`, `src/contracts/envelopes.ts`, `src/storage/paths.ts`, `src/storage/spec-store.ts`, `tests/contracts-storage.test.ts`
+- **Adversarial Review:** Caught and fixed `createdAt`/`updatedAt` ISO datetime validation, `http:`/`https:` `baseUrl` refinement, dangling-symlink traversal in `assertSafePath`, atomic `revPath` rollback cleanup in `SpecStore.save`, and negative-path `SpecStore` tests. Guard the Bar: 0 violations.
+- **Verification:** `pnpm run check` passed (`biome check .` 24 files, 0 warnings/errors; `tsc --noEmit` 0 errors; `vitest run` 11/11 tests passed; `tsup` ESM + DTS build succeeded).

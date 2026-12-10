@@ -48,10 +48,47 @@
 
 ---
 
-## Macro Blueprint (High-Level Phases 3–5 — Detailed Per Phase Entry)
+## Phase 3: O — Organization (The 3-Layer Build)
 
-- **Phase 3: O — Organization (The 3-Layer Build)**
-  - Run Pre-Build Consistency Audit, execute Vertical Feature Slices (`<= 5` code files/slice, TDD, Guard the Bar, adversarial read-only review, per-slice doc flush & commit) covering: Contracts & Redaction Firewall → Vault & SSRF Guard → Static/Web Ingest (`learn`, `capture`, `ingest`) → Tiered Self-Healing Runtime (`call`, `result`, `heal`, `serve`, `mcp`) → Multi-Target Compiler & Installer (`compile`, `install`) → Quality, Drift & Sandbox (`grade`, `eval`, `diff`, `mock`) → Agent Skill (`skills/apigraft/SKILL.md`), followed by Convergence Audit.
+- [x] Pre-Build Consistency Audit (`0 CRITICAL`, `0 HIGH`, `0 MEDIUM` gaps; logged in `progress.md`)
+
+### Vertical Feature Slices (`<= 5` code files per slice)
+
+- [x] **Slice 1: Canonical Contracts, Error Envelopes & Atomic Spec Store** (`src/contracts/graft-spec.ts`, `src/contracts/envelopes.ts`, `src/storage/paths.ts`, `src/storage/spec-store.ts` — 4 files)
+  - _Consumes:_ `architecture/schemas.md`, `zod@4.6.7`.
+  - _Produces:_ Single canonical Zod schemas + `z.infer` types + `z.toJSONSchema`, `ApigraftError` + exit-code map, `assertSafePath` portable containment, atomic revisioned `SpecStore`.
+  - _Done Check:_ `tests/contracts-storage.test.ts` + `pnpm run check` pass; adversarial review clean.
+- [ ] **Slice 2: Security Containment — Redaction Firewall, Vault, SSRF Guard & Logger/Budget** (`src/security/redaction.ts`, `src/security/vault.ts`, `src/security/ssrf.ts`, `src/security/logger.ts` — 4 files)
+  - _Consumes:_ Slice 1 (`ApigraftError`, `VaultEnvelopeSchema`, `assertSafePath`, `GraftSpec`).
+  - _Produces:_ `redactValue`/`assertNoSecretsInSpec`, `SealedVault` (`scrypt` + `aes-256-gcm`), `isBlockedIp`/`safeFetch` (connection-time IP + redirect guard), `RuntimeLogger`, `AiBudgetGuard`.
+  - _Done Check:_ `tests/security.test.ts` + `pnpm run check` pass; adversarial review + blind pass clean.
+- [ ] **Slice 3: Static & Spec Ingestion** (`src/ingest/{openapi,graphql,brief,codebase,index}.ts` — 5 files)
+  - _Consumes:_ Slices 1–2 (`GraftSpecSchema`, `assertNoSecretsInSpec`, `safeFetch`, `SpecStore`).
+  - _Produces:_ Deterministic zero-LLM ingestion for OpenAPI 3.x/Swagger 2.0, GraphQL SDL, `brief.yaml`, and TS/Python route scanners with `--include`/`--exclude` glob scoping.
+- [ ] **Slice 4: Web Traffic Learning & HAR/Browser Capture** (`src/learn/{har,diff-learner,browser-capture,index}.ts` — 4 files)
+  - _Consumes:_ Slices 1–2 (`GraftSpecSchema`, `redactValue`, `assertNoSecretsInSpec`, `safeFetch`, `SpecStore`).
+  - _Produces:_ HAR 1.2 parser, multi-example diff learner (2+ learn + 1 verify), lazy `playwright-core` / `--cdp` capture with `CHALLENGE_BLOCKED` / `AUTH_REQUIRED` hard stops.
+- [ ] **Slice 5: Tiered Self-Healing Runtime** (`src/runtime/{projection,rate-limit,executor,healer,index}.ts` — 5 files)
+  - _Consumes:_ Slices 1, 2, 4 (`SpecStore`, `SealedVault`, `safeFetch`, `RuntimeLogger`, `diff-learner`/`browser-capture`).
+  - _Produces:_ Tier 1 HTTP → Tier 2 rescan → Tier 3 browser execution, `--fields` projection, `32 KB` cap + `result <cursorId>` store, `--changes` diffing, atomic heal promotion.
+- [ ] **Slice 6: Deterministic 16-Rule MCP Grader & Contract Drift Differ** (`src/grade/{rules,formatters,target}.ts`, `src/diff/index.ts` — 4 files)
+  - _Consumes:_ Slice 1 (`GradeReportSchema`, `SpecDiffReportSchema`, `GraftSpec`), `@modelcontextprotocol/sdk`.
+  - _Produces:_ `gradeTools` (`G01`–`G16`), SVG/shields/markdown/JSON formatters, stdio/HTTP/folder/`tools.json` target loader, `diffSpecs` (`--fail-on-breaking`).
+- [ ] **Slice 7: Multi-Target SDK/MCP Compiler & Client Installer** (`src/compile/{sdk-ts,sdk-py,mcp-ts,mcp-py,install}.ts` — 5 files)
+  - _Consumes:_ Slices 1, 2, 6 (`GraftSpec`, `assertSafePath`, `gradeTools`).
+  - _Produces:_ Standalone `sdk-ts`, `sdk-py`, `mcp-ts`, `mcp-py` packages (CRUD grouping, `SKILL.md`, `/.well-known/mcp.json`, `eval_cases.json`), idempotent client installer with `.bak` backup.
+- [ ] **Slice 8: Live Eval + Closed-Loop Auto-Heal & Offline Mock Sandbox** (`src/eval/{direct,agent,index}.ts`, `src/mock/server.ts` — 4 files)
+  - _Consumes:_ Slices 1, 2, 5, 6 (`EvalReportSchema`, `AiBudgetGuard`, `healer`, `diffSpecs`).
+  - _Produces:_ Direct + `--agent` eval runner with closed-loop `--auto-heal`, deterministic `127.0.0.1` HTTP + MCP mock server.
+- [ ] **Slice 9: Built-in MCP Server, Loopback REST/OpenAPI Server, Full CLI & Agent Skill** (`src/server/{mcp-server,http-server}.ts`, `src/cli-commands.ts`, `src/cli.ts`, `src/index.ts`, `skills/apigraft/SKILL.md` — 5 code files + skill)
+  - _Consumes:_ Slices 1–8.
+  - _Produces:_ Built-in `apigraft mcp` (`>= 90/100` self-grade), loopback `apigraft serve` (`127.0.0.1`, `/healthz/*`, `/openapi.json`, bearer auth), full CLI commands, library exports, Agent Skill.
+- [ ] Pre-Checkpoint Convergence Audit (`Converged` logged in `progress.md`)
+
+---
+
+## Macro Blueprint (High-Level Phases 4–5 — Detailed Per Phase Entry)
+
 - **Phase 4: P — Polish (Refinement, Ergonomics & Quality Gates)**
   - Refine CLI help/error `nextStep` messages, `--json` output consistency, generated `SKILL.md` clarity, built-in `apigraft mcp` self-grade (`>= 90 / 100`), and negative-path error clarity.
 - **Phase 5: E — Execution (Gate 2, CI/CD & Handoff)**
