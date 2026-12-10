@@ -93,4 +93,11 @@
 
 - **Files:** `architecture/runtime.md`, `src/runtime/projection.ts`, `src/runtime/rate-limit.ts`, `src/runtime/healer.ts`, `src/runtime/executor.ts`, `src/runtime/index.ts`, `tests/runtime.test.ts`
 - **Adversarial Review:** Caught and fixed read-only `UPSTREAM_TIMEOUT` `retryable: true` vs. write `retryable: false`, `cookie` param injection, failed-heal `heal` envelope metadata preservation, Tier 3 `matchingExchange` path-template matching, HTTP `204`/`205` empty-body handling, trailing-slash `baseUrl` normalization in `healer.ts`, `CursorStore` `maxBytes < 64` cap, and `__proto__`/`constructor`/`prototype` guard in `projectFields`. Guard the Bar: 0 violations.
-- **Verification:** `pnpm run check` passed (`biome check .` 50 files, 0 warnings/errors; `tsc --noEmit` 0 errors; `vitest run` 35/35 tests passed; `tsup` ESM + DTS build succeeded).
+- **Verification:** `pnpm run check` passed (`biome check .` 50 files, 0 warnings/errors; `tsc --noEmit` 0 errors; `vitest run` 35/35 tests passed; `tsup` ESM + DTS build succeeded; commit `57a9929`).
+
+### Slice 6: Deterministic 16-Rule MCP Grader & Contract Drift Differ
+
+- **Files:** `architecture/grade-and-diff.md`, `src/grade/rules.ts`, `src/grade/formatters.ts`, `src/grade/target.ts`, `src/diff/index.ts`, `tests/grade-diff.test.ts`
+- **Adversarial Review:** Caught and fixed `param_location_changed` breaking classification + `summary_updated` / unconditional `description_updated` in `diffSpecs`, recursive nested `object` property auditing (`G06`/`G07`/`G08`/`G14`/`G16`) in `gradeTools`, `loadFromStdio` JSON-RPC error/exit/`parseToolsPayload` rejection settling, HTTP non-JSON `VALIDATION_ERROR` wrapping, and `opToInputSchema` `requestBodySchema` consistency, plus added stdio & nested `G16` tests. Guard the Bar: 0 violations.
+- **Verification:** `pnpm run check` passed (`biome check .` 56 files, 0 warnings/errors; `tsc --noEmit` 0 errors; `vitest run` 41/41 tests passed; `tsup` ESM + DTS build succeeded).
+- **Status:** `Batch 3 (Slices 5–6) Complete — Stopped at Slice-Batch Checkpoint`

@@ -71,7 +71,7 @@
 - [x] **Slice 5: Tiered Self-Healing Runtime** (`src/runtime/{projection,rate-limit,executor,healer,index}.ts` — 5 files)
   - _Consumes:_ Slices 1, 2, 4 (`SpecStore`, `SealedVault`, `safeFetch`, `RuntimeLogger`, `diff-learner`/`browser-capture`).
   - _Produces:_ Tier 1 HTTP → Tier 2 rescan → Tier 3 browser execution, `--fields` projection, `32 KB` cap + `result <cursorId>` store, `--changes` diffing, atomic heal promotion.
-- [ ] **Slice 6: Deterministic 16-Rule MCP Grader & Contract Drift Differ** (`src/grade/{rules,formatters,target}.ts`, `src/diff/index.ts` — 4 files)
+- [x] **Slice 6: Deterministic 16-Rule MCP Grader & Contract Drift Differ** (`src/grade/{rules,formatters,target}.ts`, `src/diff/index.ts` — 4 files)
   - _Consumes:_ Slice 1 (`GradeReportSchema`, `SpecDiffReportSchema`, `GraftSpec`), `@modelcontextprotocol/sdk`.
   - _Produces:_ `gradeTools` (`G01`–`G16`), SVG/shields/markdown/JSON formatters, stdio/HTTP/folder/`tools.json` target loader, `diffSpecs` (`--fail-on-breaking`).
 - [ ] **Slice 7: Multi-Target SDK/MCP Compiler & Client Installer** (`src/compile/{sdk-ts,sdk-py,mcp-ts,mcp-py,install}.ts` — 5 files)
