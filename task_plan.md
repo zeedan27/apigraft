@@ -65,7 +65,7 @@
 - [x] **Slice 3: Static & Spec Ingestion** (`src/ingest/{openapi,graphql,brief,codebase,index}.ts` — 5 files)
   - _Consumes:_ Slices 1–2 (`GraftSpecSchema`, `assertNoSecretsInSpec`, `safeFetch`, `SpecStore`).
   - _Produces:_ Deterministic zero-LLM ingestion for OpenAPI 3.x/Swagger 2.0, GraphQL SDL, `brief.yaml`, and TS/Python route scanners with `--include`/`--exclude` glob scoping.
-- [ ] **Slice 4: Web Traffic Learning & HAR/Browser Capture** (`src/learn/{har,diff-learner,browser-capture,index}.ts` — 4 files)
+- [x] **Slice 4: Web Traffic Learning & HAR/Browser Capture** (`src/learn/{har,diff-learner,browser-capture,index}.ts` — 4 files)
   - _Consumes:_ Slices 1–2 (`GraftSpecSchema`, `redactValue`, `assertNoSecretsInSpec`, `safeFetch`, `SpecStore`).
   - _Produces:_ HAR 1.2 parser, multi-example diff learner (2+ learn + 1 verify), lazy `playwright-core` / `--cdp` capture with `CHALLENGE_BLOCKED` / `AUTH_REQUIRED` hard stops.
 - [ ] **Slice 5: Tiered Self-Healing Runtime** (`src/runtime/{projection,rate-limit,executor,healer,index}.ts` — 5 files)

@@ -1,0 +1,407 @@
+import { lookup } from "node:dns/promises";
+import { isIP } from "node:net";
+import { ApigraftError } from "../contracts/envelopes.js";
+import type { AuthPolicy, OperationSpec } from "../contracts/graft-spec.js";
+import { redactString, redactValue } from "../security/redaction.js";
+import { type DnsLookupFn, isBlockedIp } from "../security/ssrf.js";
+import {
+	computeShapeHash,
+	detectXssiPrefix,
+	inferAuthPolicyFromHeaders,
+	type NormalizedExchange,
+	redactHeaderMap,
+	sanitizeUrlAndQuery,
+} from "./har.js";
+
+export interface BrowserPageResponseLike {
+	status(): number;
+	url(): string;
+	headers(): Record<string, string>;
+	text(): Promise<string>;
+}
+
+export interface BrowserNetworkResponseLike {
+	status(): number;
+	url(): string;
+	headers(): Record<string, string>;
+	request(): {
+		method(): string;
+		headers(): Record<string, string>;
+		postData(): string | null;
+	};
+	text(): Promise<string>;
+}
+
+export interface BrowserRouteLike {
+	request(): { url(): string };
+	continue(): Promise<void>;
+	abort(errorCode?: string): Promise<void>;
+}
+
+export interface BrowserPageLike {
+	on(event: "response", cb: (res: BrowserNetworkResponseLike) => void): void;
+	route?(
+		url: string,
+		handler: (route: BrowserRouteLike) => Promise<void> | void,
+	): Promise<void>;
+	goto(
+		url: string,
+		options?: {
+			waitUntil?: "load" | "domcontentloaded" | "networkidle";
+			timeout?: number;
+		},
+	): Promise<BrowserPageResponseLike | null>;
+	waitForTimeout?(ms: number): Promise<void>;
+	close(): Promise<void>;
+}
+
+export interface BrowserContextLike {
+	newPage(): Promise<BrowserPageLike>;
+	close(): Promise<void>;
+}
+
+export interface BrowserInstanceLike {
+	newContext(): Promise<BrowserContextLike>;
+	contexts?(): BrowserContextLike[];
+	close(): Promise<void>;
+}
+
+export interface PlaywrightLike {
+	chromium: {
+		launch(options?: { headless?: boolean }): Promise<BrowserInstanceLike>;
+		connectOverCDP(endpointUrl: string): Promise<BrowserInstanceLike>;
+	};
+}
+
+export type BrowserLoader = () => Promise<PlaywrightLike>;
+
+export interface CaptureBrowserOptions {
+	cdpUrl?: string;
+	allowLocal?: boolean;
+	timeoutMs?: number;
+	settleMs?: number;
+	lookupFn?: DnsLookupFn;
+	loader?: BrowserLoader;
+}
+
+export interface BrowserCaptureResult {
+	exchanges: NormalizedExchange[];
+	authPolicy: AuthPolicy;
+	baseUrl: string;
+}
+
+const CHALLENGE_BODY_PATTERNS: RegExp[] = [
+	/cf-turnstile/i,
+	/challenges\.cloudflare\.com/i,
+	/just a moment\.\.\./i,
+	/g-recaptcha/i,
+	/h-captcha/i,
+	/verify you are human/i,
+];
+
+/**
+ * Inspects an HTTP response + body for anti-bot challenges or login walls.
+ * Never attempts to solve or bypass challenges; returns the hard-stop error code.
+ */
+export function detectChallengeOrAuthWall(input: {
+	status: number;
+	url: string;
+	headers: Record<string, string>;
+	bodyText: string;
+}): "CHALLENGE_BLOCKED" | "AUTH_REQUIRED" | null {
+	const normalizedHeaders: Record<string, string> = {};
+	for (const [k, v] of Object.entries(input.headers)) {
+		normalizedHeaders[k.toLowerCase()] = v;
+	}
+
+	if (normalizedHeaders["cf-mitigated"]?.toLowerCase().includes("challenge")) {
+		return "CHALLENGE_BLOCKED";
+	}
+	for (const pattern of CHALLENGE_BODY_PATTERNS) {
+		if (pattern.test(input.bodyText)) {
+			return "CHALLENGE_BLOCKED";
+		}
+	}
+
+	if (input.status === 401 || normalizedHeaders["www-authenticate"]) {
+		return "AUTH_REQUIRED";
+	}
+	try {
+		const path = new URL(input.url).pathname.toLowerCase();
+		if (
+			/(?:^|\/)(?:login|signin|sign-in|sso|oauth\/authorize)(?:\/|$)/.test(path)
+		) {
+			return "AUTH_REQUIRED";
+		}
+	} catch {
+		// Ignore malformed URL during wall check
+	}
+
+	return null;
+}
+
+async function validateBrowserTargetUrl(
+	rawUrl: string,
+	allowLocal: boolean,
+	lookupFn: DnsLookupFn,
+): Promise<URL> {
+	let parsed: URL;
+	try {
+		parsed = new URL(rawUrl);
+	} catch (error) {
+		throw new ApigraftError(
+			"VALIDATION_ERROR",
+			`Invalid capture URL: ${rawUrl}`,
+			false,
+			"Provide a valid http:// or https:// URL.",
+			{ cause: error },
+		);
+	}
+	if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+		throw new ApigraftError(
+			"SSRF_BLOCKED",
+			`Unsupported URL protocol '${parsed.protocol}'.`,
+			false,
+			"Only http: and https: URLs are permitted.",
+		);
+	}
+	const host = parsed.hostname.replace(/^\[|\]$/g, "");
+	if (isIP(host) !== 0) {
+		if (!allowLocal && isBlockedIp(host)) {
+			throw new ApigraftError(
+				"SSRF_BLOCKED",
+				`Target IP '${host}' is in a blocked private/loopback/metadata range.`,
+				false,
+				"Pass --allow-local explicitly if capturing a local service.",
+			);
+		}
+		return parsed;
+	}
+
+	const resolved = await lookupFn(host);
+	if (!allowLocal) {
+		for (const entry of resolved) {
+			if (isBlockedIp(entry.address)) {
+				throw new ApigraftError(
+					"SSRF_BLOCKED",
+					`Hostname '${host}' resolved to blocked IP '${entry.address}'.`,
+					false,
+					"Pass --allow-local explicitly if capturing a local service.",
+				);
+			}
+		}
+	}
+	return parsed;
+}
+
+const defaultBrowserLoader: BrowserLoader = async () => {
+	const mod = (await import("playwright-core")) as unknown as PlaywrightLike;
+	return mod;
+};
+
+function isSupportedMethod(method: string): method is OperationSpec["method"] {
+	return (
+		method === "GET" ||
+		method === "POST" ||
+		method === "PUT" ||
+		method === "PATCH" ||
+		method === "DELETE"
+	);
+}
+
+/**
+ * Lazy-loads playwright-core (or connects via --cdp) to record API traffic.
+ * Enforces SSRF guard before launch and halts immediately on CHALLENGE_BLOCKED / AUTH_REQUIRED.
+ */
+export async function captureBrowserTraffic(
+	targetUrl: string,
+	options: CaptureBrowserOptions = {},
+): Promise<BrowserCaptureResult> {
+	const allowLocal = options.allowLocal ?? false;
+	const lookupFn: DnsLookupFn =
+		options.lookupFn ?? ((hostname: string) => lookup(hostname, { all: true }));
+	const parsedUrl = await validateBrowserTargetUrl(
+		targetUrl,
+		allowLocal,
+		lookupFn,
+	);
+
+	const loader = options.loader ?? defaultBrowserLoader;
+	const pw = await loader();
+	const browser = options.cdpUrl
+		? await pw.chromium.connectOverCDP(options.cdpUrl)
+		: await pw.chromium.launch({ headless: true });
+
+	let context: BrowserContextLike | undefined;
+	let page: BrowserPageLike | undefined;
+	const pendingReads: Promise<void>[] = [];
+	const exchanges: NormalizedExchange[] = [];
+	const rawHeaderLists: Array<Array<{ name: string; value: string }>> = [];
+	let wallError: ApigraftError | undefined;
+	let ssrfError: ApigraftError | undefined;
+
+	try {
+		context = options.cdpUrl
+			? (browser.contexts?.()[0] ?? (await browser.newContext()))
+			: await browser.newContext();
+		page = await context.newPage();
+
+		if (page.route) {
+			await page.route("**/*", async (route) => {
+				const reqUrl = route.request().url();
+				if (/^https?:\/\//i.test(reqUrl)) {
+					try {
+						await validateBrowserTargetUrl(reqUrl, allowLocal, lookupFn);
+					} catch (err) {
+						if (err instanceof ApigraftError && !ssrfError) {
+							ssrfError = err;
+						}
+						await route.abort("blockedbyclient").catch(() => {});
+						return;
+					}
+				}
+				await route.continue().catch(() => {});
+			});
+		}
+
+		page.on("response", (res) => {
+			const job = (async () => {
+				const headers = res.headers();
+				const bodyText = await res.text().catch(() => "");
+				const wall = detectChallengeOrAuthWall({
+					status: res.status(),
+					url: res.url(),
+					headers,
+					bodyText,
+				});
+				if (wall === "CHALLENGE_BLOCKED" && !wallError) {
+					wallError = new ApigraftError(
+						"CHALLENGE_BLOCKED",
+						`Anti-bot challenge detected at ${res.url()}.`,
+						false,
+						"Do not bypass challenges; use an authorized API spec or authenticated user session.",
+					);
+					return;
+				}
+				if (wall === "AUTH_REQUIRED" && !wallError) {
+					wallError = new ApigraftError(
+						"AUTH_REQUIRED",
+						`Authentication required at ${res.url()}.`,
+						false,
+						"Authenticate via 'apigraft vault set' or '--cdp' in a user-logged-in browser.",
+					);
+					return;
+				}
+				const contentType = (headers["content-type"] ?? "").toLowerCase();
+				if (!contentType.includes("json")) {
+					return;
+				}
+				const req = res.request();
+				const methodUpper = req.method().toUpperCase();
+				if (!isSupportedMethod(methodUpper)) {
+					return;
+				}
+				if (res.status() < 100 || res.status() > 599) {
+					return;
+				}
+				const reqHeadersRaw = Object.entries(req.headers()).map(
+					([name, value]) => ({
+						name,
+						value,
+					}),
+				);
+				rawHeaderLists.push(reqHeadersRaw);
+				const { cleanUrl, queryParams } = sanitizeUrlAndQuery(res.url());
+				const { prefix, cleaned } = detectXssiPrefix(bodyText);
+				let responseBody: unknown = redactString(cleaned);
+				try {
+					responseBody = redactValue(JSON.parse(cleaned));
+				} catch {
+					// Keep redacted string when response isn't valid JSON
+				}
+				let requestBody: unknown;
+				const postData = req.postData();
+				if (postData) {
+					try {
+						requestBody = redactValue(JSON.parse(postData));
+					} catch {
+						requestBody = redactString(postData);
+					}
+				}
+				exchanges.push({
+					method: methodUpper,
+					url: cleanUrl,
+					requestHeaders: redactHeaderMap(reqHeadersRaw),
+					queryParams,
+					...(requestBody !== undefined ? { requestBody } : {}),
+					responseStatus: res.status(),
+					responseHeaders: redactHeaderMap(
+						Object.entries(headers).map(([name, value]) => ({ name, value })),
+					),
+					responseBody,
+					...(prefix ? { xssiPrefix: prefix } : {}),
+					expectedShapeHash: computeShapeHash(responseBody),
+				});
+			})();
+			pendingReads.push(job);
+		});
+
+		const navRes = await page.goto(parsedUrl.toString(), {
+			waitUntil: "networkidle",
+			timeout: options.timeoutMs ?? 15_000,
+		});
+		if (ssrfError) {
+			throw ssrfError;
+		}
+		if (navRes) {
+			const navBody = await navRes.text().catch(() => "");
+			const wall = detectChallengeOrAuthWall({
+				status: navRes.status(),
+				url: navRes.url(),
+				headers: navRes.headers(),
+				bodyText: navBody,
+			});
+			if (wall === "CHALLENGE_BLOCKED") {
+				throw new ApigraftError(
+					"CHALLENGE_BLOCKED",
+					`Anti-bot challenge detected at ${navRes.url()}.`,
+					false,
+					"Do not bypass challenges; use an authorized API spec or authenticated user session.",
+				);
+			}
+			if (wall === "AUTH_REQUIRED") {
+				throw new ApigraftError(
+					"AUTH_REQUIRED",
+					`Authentication required at ${navRes.url()}.`,
+					false,
+					"Authenticate via 'apigraft vault set' or '--cdp' in a user-logged-in browser.",
+				);
+			}
+		}
+
+		if (page.waitForTimeout) {
+			await page.waitForTimeout(options.settleMs ?? 250);
+		}
+		await Promise.allSettled(pendingReads);
+		if (ssrfError) {
+			throw ssrfError;
+		}
+		if (wallError) {
+			throw wallError;
+		}
+
+		return {
+			exchanges,
+			authPolicy: inferAuthPolicyFromHeaders(rawHeaderLists),
+			baseUrl: `${parsedUrl.protocol}//${parsedUrl.host}`,
+		};
+	} finally {
+		if (page) {
+			await page.close().catch(() => {});
+		}
+		if (context && !options.cdpUrl) {
+			await context.close().catch(() => {});
+		}
+		await browser.close().catch(() => {});
+	}
+}

@@ -80,4 +80,11 @@
 
 - **Files:** `architecture/ingest.md`, `src/ingest/index.ts`, `src/ingest/openapi.ts`, `src/ingest/graphql.ts`, `src/ingest/brief.ts`, `src/ingest/codebase.ts`, `tests/ingest.test.ts`
 - **Adversarial Review:** Caught and fixed `finalizeIngestedSpec` `VALIDATION_ERROR` wrapping + `persist`/`store` wiring across all 4 direct ingesters, `detectFormatFromContent` OpenAPI YAML vs. GraphQL ordering & query-string stripping, forward-referenced GraphQL `input` resolution with cycle guard, `extractBaseUrl` explicit override, and `ingestCodebase` non-directory check. Guard the Bar: 0 violations.
-- **Verification:** `pnpm run check` passed (`biome check .` 37 files, 0 warnings/errors; `tsc --noEmit` 0 errors; `vitest run` 22/22 tests passed; `tsup` ESM + DTS build succeeded).
+- **Verification:** `pnpm run check` passed (`biome check .` 37 files, 0 warnings/errors; `tsc --noEmit` 0 errors; `vitest run` 22/22 tests passed; `tsup` ESM + DTS build succeeded; commit `1523327`).
+
+### Slice 4: Web Traffic Learning & HAR/Browser Capture
+
+- **Files:** `architecture/learn.md`, `src/learn/har.ts`, `src/learn/diff-learner.ts`, `src/learn/browser-capture.ts`, `src/learn/index.ts`, `tests/learn.test.ts`
+- **Adversarial Review:** Caught and fixed `detectChallengeOrAuthWall` on XHR/sub-resource responses, `page.route` SSRF validation on redirects/sub-requests, aborted HAR `status: 0` filtering, `pathname`-only static asset filtering (`?file=avatar.png`), `learnOperationFromExamples` multi-example shape consistency + mixed-status bucket resilience, and added `captureAndLearn`/`cdpUrl`/XHR/redirect tests. Guard the Bar: 0 violations.
+- **Verification:** `pnpm run check` passed (`biome check .` 43 files, 0 warnings/errors; `tsc --noEmit` 0 errors; `vitest run` 28/28 tests passed; `tsup` ESM + DTS build succeeded).
+- **Status:** `Batch 2 (Slices 3–4) Complete — Stopped at Slice-Batch Checkpoint`
