@@ -1,0 +1,429 @@
+import {
+	existsSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { afterEach, describe, expect, it } from "vitest";
+import { compileSpec, installMcpClientConfig } from "../src/compile/install.js";
+import { ensureGroupedSpec, writeCompiledFile } from "../src/compile/sdk-ts.js";
+import {
+	CompileManifestSchema,
+	EvalCaseSchema,
+} from "../src/contracts/envelopes.js";
+import type { GraftSpec } from "../src/contracts/graft-spec.js";
+import { gradeTools } from "../src/grade/rules.js";
+import { loadToolsFromTarget } from "../src/grade/target.js";
+
+const tempDirs: string[] = [];
+
+function makeTempDir(prefix = "apigraft-compile-"): string {
+	const dir = mkdtempSync(join(tmpdir(), prefix));
+	tempDirs.push(dir);
+	return dir;
+}
+
+afterEach(() => {
+	while (tempDirs.length > 0) {
+		const dir = tempDirs.pop();
+		if (dir && existsSync(dir)) {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	}
+});
+
+function makePetStoreSpec(): GraftSpec {
+	const now = "2026-12-10T00:00:00.000Z";
+	return {
+		schemaVersion: "1.0.0",
+		specId: "petstore-api",
+		name: "petstore-api",
+		title: "Petstore API",
+		description: "Manage pets in the store",
+		version: "1.0.0",
+		revision: 1,
+		createdAt: now,
+		updatedAt: now,
+		source: {
+			kind: "openapi",
+			locator: "https://petstore.example.com/openapi.json",
+			contentHash: "sha256:0123456789abcdef0123456789abcdef",
+		},
+		baseUrl: "https://petstore.example.com",
+		auth: {
+			kind: "bearer",
+			authRef: "petstore_token",
+			headerName: "Authorization",
+		},
+		operations: [
+			{
+				opId: "listPets",
+				resource: "pet",
+				action: "list",
+				summary: "List pets",
+				description: "List all pets available in the store catalog.",
+				method: "GET",
+				pathTemplate: "/pets",
+				params: [
+					{
+						name: "limit",
+						location: "query",
+						required: false,
+						description: "Maximum number of pets to return.",
+						schema: { type: "integer" },
+					},
+					{
+						name: "session_id",
+						location: "cookie",
+						required: false,
+						description: "Optional session cookie.",
+						schema: { type: "string" },
+					},
+				],
+				extraction: {
+					rootPointer: "/items",
+					compactFields: ["id", "name"],
+				},
+				annotations: {
+					readOnlyHint: true,
+					destructiveHint: false,
+					idempotentHint: true,
+					openWorldHint: true,
+				},
+				examples: [
+					{
+						args: { limit: 10 },
+						expectedStatus: 200,
+						expectedShapeHash: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+					},
+				],
+			},
+			{
+				opId: "getPet",
+				resource: "pet",
+				action: "get",
+				summary: "Get a pet",
+				description: "Retrieve a single pet record by its unique identifier.",
+				method: "GET",
+				pathTemplate: "/pets/{petId}",
+				params: [
+					{
+						name: "petId",
+						location: "path",
+						required: true,
+						description: "Unique identifier of the pet.",
+						schema: { type: "string" },
+					},
+				],
+				extraction: {
+					rootPointer: "",
+					compactFields: ["id", "name", "status"],
+				},
+				annotations: {
+					readOnlyHint: true,
+					destructiveHint: false,
+					idempotentHint: true,
+					openWorldHint: true,
+				},
+				examples: [
+					{
+						args: { petId: "pet-1" },
+						expectedStatus: 200,
+						expectedShapeHash: "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+					},
+				],
+			},
+			{
+				opId: "deletePet",
+				resource: "pet",
+				action: "delete",
+				summary: "Delete a pet",
+				description: "Permanently remove a pet record from the store catalog.",
+				method: "DELETE",
+				pathTemplate: "/pets/{petId}",
+				params: [
+					{
+						name: "petId",
+						location: "path",
+						required: true,
+						description: "Unique identifier of the pet to remove.",
+						schema: { type: "string" },
+					},
+				],
+				extraction: {
+					rootPointer: "",
+					compactFields: ["deleted"],
+				},
+				annotations: {
+					readOnlyHint: false,
+					destructiveHint: true,
+					idempotentHint: false,
+					openWorldHint: true,
+				},
+				examples: [],
+			},
+			{
+				opId: "searchCatalog",
+				resource: "catalog",
+				action: "search",
+				summary: "Search catalog",
+				description: "Search across store categories by keyword query.",
+				method: "GET",
+				pathTemplate: "/catalog/search",
+				params: [
+					{
+						name: "q",
+						location: "query",
+						required: true,
+						description: "Search query string.",
+						schema: { type: "string" },
+					},
+				],
+				extraction: {
+					rootPointer: "/results",
+					compactFields: ["id", "title"],
+				},
+				annotations: {
+					readOnlyHint: true,
+					destructiveHint: false,
+					idempotentHint: true,
+					openWorldHint: true,
+				},
+				examples: [],
+			},
+		],
+		toolGroups: [],
+	};
+}
+
+describe("Slice 7: Multi-Target SDK/MCP Compiler & Client Installer", () => {
+	it("compiles sdk-ts and executes generated client against a live HTTP server", async () => {
+		const outDir = join(makeTempDir(), "sdk-ts");
+		const spec = makePetStoreSpec();
+		const manifest = compileSpec(spec, "sdk-ts", { outputDir: outDir });
+
+		expect(CompileManifestSchema.parse(manifest)).toEqual(manifest);
+		expect(manifest.target).toBe("sdk-ts");
+		expect(manifest.gradeScore).toBeNull();
+		expect(manifest.generatedFiles).toEqual([
+			"package.json",
+			"tsconfig.json",
+			"src/client.ts",
+			"src/index.ts",
+			"SKILL.md",
+			"eval_cases.json",
+		]);
+
+		const rawCases = JSON.parse(
+			readFileSync(join(outDir, "eval_cases.json"), "utf8"),
+		) as Array<{ expectOk: boolean; expectErrorCode?: string }>;
+		expect(rawCases.length).toBe(4);
+		for (const c of rawCases) {
+			expect(EvalCaseSchema.safeParse(c).success).toBe(true);
+			expect(c.expectOk).toBe(true);
+			expect(c.expectErrorCode).toBeUndefined();
+		}
+
+		// Execute the generated TypeScript module via tsx/vitest dynamic import
+		let capturedCookie = "";
+		let capturedAuth = "";
+		const server = createServer((req, res) => {
+			capturedCookie = String(req.headers.cookie ?? "");
+			capturedAuth = String(req.headers.authorization ?? "");
+			res.writeHead(200, { "content-type": "application/json" });
+			res.end(JSON.stringify([{ id: "1", name: "Bolt", secret: "ignored" }]));
+		});
+		await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+		try {
+			const addr = server.address() as { port: number };
+			const mod = (await import(
+				pathToFileURL(join(outDir, "src/client.ts")).href
+			)) as {
+				PetstoreApiClient: new (opts: {
+					baseUrl: string;
+					authToken: string;
+				}) => {
+					listPets: (
+						params: { limit?: number; session_id?: string },
+						opts?: { compact?: boolean },
+					) => Promise<unknown>;
+				};
+			};
+			const client = new mod.PetstoreApiClient({
+				baseUrl: `http://127.0.0.1:${addr.port}`,
+				authToken: "tok_test_123",
+			});
+			const result = await client.listPets(
+				{ limit: 5, session_id: "sess_abc" },
+				{ compact: true },
+			);
+			expect(capturedAuth).toBe("Bearer tok_test_123");
+			expect(capturedCookie).toBe("session_id=sess_abc");
+			expect(result).toEqual([{ id: "1", name: "Bolt" }]);
+		} finally {
+			await new Promise<void>((r) => server.close(() => r()));
+		}
+	});
+
+	it("compiles sdk-py into a standalone Python httpx/pydantic package with safe param names", () => {
+		const outDir = join(makeTempDir(), "sdk-py");
+		const spec = makePetStoreSpec();
+		spec.operations[0]?.params.push({
+			name: "from",
+			location: "query",
+			required: false,
+			description: "Reserved Python keyword param.",
+			schema: { type: "string" },
+		});
+		const manifest = compileSpec(spec, "sdk-py", { outputDir: outDir });
+
+		expect(CompileManifestSchema.parse(manifest)).toEqual(manifest);
+		expect(manifest.target).toBe("sdk-py");
+		expect(manifest.gradeScore).toBeNull();
+		expect(existsSync(join(outDir, "pyproject.toml"))).toBe(true);
+		expect(existsSync(join(outDir, "petstore_api/__init__.py"))).toBe(true);
+
+		const pyClient = readFileSync(
+			join(outDir, "petstore_api/client.py"),
+			"utf8",
+		);
+		expect(pyClient).toContain("from_param: Optional[str] = None");
+	});
+
+	it("compiles mcp-ts with auto-grouped CRUD tools scoring >= 90 and enforces minScore", async () => {
+		const outDir = join(makeTempDir(), "mcp-ts");
+		const spec = makePetStoreSpec();
+		const manifest = compileSpec(spec, "mcp-ts", {
+			outputDir: outDir,
+			transport: "http",
+			minScore: 90,
+		});
+
+		expect(CompileManifestSchema.parse(manifest)).toEqual(manifest);
+		expect(manifest.target).toBe("mcp-ts");
+		expect(manifest.transport).toBe("http");
+		expect(manifest.toolCount).toBe(2);
+		expect(manifest.gradeScore).toBeGreaterThanOrEqual(90);
+
+		const loadedTools = await loadToolsFromTarget(outDir);
+		const report = gradeTools(loadedTools, { target: outDir, minScore: 90 });
+		expect(report.score).toBeGreaterThanOrEqual(90);
+		expect(report.passedMinScore).toBe(true);
+
+		expect(() =>
+			compileSpec(spec, "mcp-ts", {
+				outputDir: join(makeTempDir(), "mcp-ts-strict"),
+				minScore: 101,
+			}),
+		).toThrow(/below required minScore/i);
+	});
+
+	it("compiles mcp-py with FastMCP server scoring >= 90 and caps long grouped toolNames at 64 chars", async () => {
+		const outDir = join(makeTempDir(), "mcp-py");
+		const spec = makePetStoreSpec();
+		const manifest = compileSpec(spec, "mcp-py", {
+			outputDir: outDir,
+			transport: "stdio",
+			minScore: 90,
+		});
+
+		expect(CompileManifestSchema.parse(manifest)).toEqual(manifest);
+		expect(manifest.target).toBe("mcp-py");
+		expect(manifest.gradeScore).toBeGreaterThanOrEqual(90);
+
+		const loadedTools = await loadToolsFromTarget(outDir);
+		const report = gradeTools(loadedTools, { target: outDir, minScore: 90 });
+		expect(report.score).toBeGreaterThanOrEqual(90);
+
+		const longResource = "a".repeat(64);
+		const longSpec: GraftSpec = {
+			...spec,
+			operations: spec.operations.slice(0, 3).map((o) => ({
+				...o,
+				resource: longResource,
+			})),
+		};
+		const grouped = ensureGroupedSpec(longSpec);
+		expect(grouped.toolGroups[0]?.toolName.length).toBeLessThanOrEqual(64);
+	});
+
+	it("rejects path traversal and reserved Windows filenames in writeCompiledFile", () => {
+		const outDir = makeTempDir();
+		expect(() => writeCompiledFile(outDir, "../escape.txt", "bad")).toThrow(
+			/traversal/i,
+		);
+		expect(() => writeCompiledFile(outDir, "CON.ts", "bad")).toThrow(
+			/reserved/i,
+		);
+	});
+
+	it("installs MCP client config idempotently regardless of JSON key order", () => {
+		const dir = makeTempDir();
+		const claudePath = join(dir, "claude.json");
+		writeFileSync(
+			claudePath,
+			JSON.stringify({
+				mcpServers: {
+					existing: { command: "node", args: ["other.js"] },
+					petstore: {
+						env: { B: "2", A: "1" },
+						args: ["dist/server.js"],
+						command: "node",
+					},
+				},
+			}),
+			"utf8",
+		);
+
+		const sameOrderDiff = installMcpClientConfig({
+			client: "claude-code",
+			serverName: "petstore",
+			command: "node",
+			args: ["dist/server.js"],
+			env: { A: "1", B: "2" },
+			configPath: claudePath,
+		});
+		expect(sameOrderDiff.changed).toBe(false);
+		expect(sameOrderDiff.backupPath).toBeNull();
+
+		const updatedInstall = installMcpClientConfig({
+			client: "claude-code",
+			serverName: "petstore",
+			command: "node",
+			args: ["dist/server-v2.js"],
+			env: { A: "1", B: "2" },
+			configPath: claudePath,
+		});
+		expect(updatedInstall.changed).toBe(true);
+		expect(updatedInstall.backupPath).toBe(`${claudePath}.bak`);
+		expect(existsSync(`${claudePath}.bak`)).toBe(true);
+
+		const vscodePath = join(dir, "vscode-mcp.json");
+		const vsResult = installMcpClientConfig({
+			client: "vscode",
+			serverName: "petstore",
+			command: "node",
+			args: ["dist/server.js"],
+			configPath: vscodePath,
+		});
+		expect(vsResult.changed).toBe(true);
+		const vsConfig = JSON.parse(readFileSync(vscodePath, "utf8")) as {
+			servers: Record<string, unknown>;
+		};
+		expect(vsConfig.servers.petstore).toBeDefined();
+
+		expect(() =>
+			installMcpClientConfig({
+				client: "cursor",
+				serverName: "__proto__",
+				command: "node",
+				configPath: join(dir, "cursor.json"),
+			}),
+		).toThrow(/Invalid serverName/i);
+	});
+});

@@ -74,7 +74,7 @@
 - [x] **Slice 6: Deterministic 16-Rule MCP Grader & Contract Drift Differ** (`src/grade/{rules,formatters,target}.ts`, `src/diff/index.ts` — 4 files)
   - _Consumes:_ Slice 1 (`GradeReportSchema`, `SpecDiffReportSchema`, `GraftSpec`), `@modelcontextprotocol/sdk`.
   - _Produces:_ `gradeTools` (`G01`–`G16`), SVG/shields/markdown/JSON formatters, stdio/HTTP/folder/`tools.json` target loader, `diffSpecs` (`--fail-on-breaking`).
-- [ ] **Slice 7: Multi-Target SDK/MCP Compiler & Client Installer** (`src/compile/{sdk-ts,sdk-py,mcp-ts,mcp-py,install}.ts` — 5 files)
+- [x] **Slice 7: Multi-Target SDK/MCP Compiler & Client Installer** (`src/compile/{sdk-ts,sdk-py,mcp-ts,mcp-py,install}.ts` — 5 files)
   - _Consumes:_ Slices 1, 2, 6 (`GraftSpec`, `assertSafePath`, `gradeTools`).
   - _Produces:_ Standalone `sdk-ts`, `sdk-py`, `mcp-ts`, `mcp-py` packages (CRUD grouping, `SKILL.md`, `/.well-known/mcp.json`, `eval_cases.json`), idempotent client installer with `.bak` backup.
 - [ ] **Slice 8: Live Eval + Closed-Loop Auto-Heal & Offline Mock Sandbox** (`src/eval/{direct,agent,index}.ts`, `src/mock/server.ts` — 4 files)

@@ -101,3 +101,9 @@
 - **Adversarial Review:** Caught and fixed `param_location_changed` breaking classification + `summary_updated` / unconditional `description_updated` in `diffSpecs`, recursive nested `object` property auditing (`G06`/`G07`/`G08`/`G14`/`G16`) in `gradeTools`, `loadFromStdio` JSON-RPC error/exit/`parseToolsPayload` rejection settling, HTTP non-JSON `VALIDATION_ERROR` wrapping, and `opToInputSchema` `requestBodySchema` consistency, plus added stdio & nested `G16` tests. Guard the Bar: 0 violations.
 - **Verification:** `pnpm run check` passed (`biome check .` 56 files, 0 warnings/errors; `tsc --noEmit` 0 errors; `vitest run` 41/41 tests passed; `tsup` ESM + DTS build succeeded).
 - **Status:** `Batch 3 (Slices 5–6) Complete — Stopped at Slice-Batch Checkpoint`
+
+### Slice 7: Multi-Target SDK/MCP Compiler & Client Installer
+
+- **Files:** `architecture/compile-and-install.md`, `src/compile/sdk-ts.ts`, `src/compile/sdk-py.ts`, `src/compile/mcp-ts.ts`, `src/compile/mcp-py.ts`, `src/compile/install.ts`, `tests/compile-install.test.ts`
+- **Adversarial Review:** Caught and fixed `mcp-ts` HTTP JSON-RPC transport (`POST /mcp` + `/healthz/live` + `/.well-known/mcp.json`), `cookie` param serialization across all 4 targets, `generateEvalCases` SDK vs. MCP expectations & `enum`/type defaults, `options.minScore` enforcement, `ensureGroupedSpec` 64-char `toolName` cap, key-order-insensitive `installMcpClientConfig` idempotency, reserved-keyword/collision-safe param identifiers, `pyproject.toml` `version` JSON-escaping, and live `sdk-ts` execution test. Guard the Bar: 0 violations.
+- **Verification:** `pnpm run check` passed (`biome check .` 63 files, 0 warnings/errors; `tsc --noEmit` 0 errors; `vitest run` 47/47 tests passed; `tsup` ESM + DTS build succeeded).
