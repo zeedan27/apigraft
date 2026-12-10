@@ -5,6 +5,7 @@
 # Scratch & worktrees
 .tmp/
 .worktrees/
+.archify/
 
 # Node / TypeScript
 node_modules/

@@ -169,3 +169,11 @@
     - Compiled CLI, loopback HTTP/MCP, headless runtime, and Microsoft Edge `--cdp` checks: `VERIFIED`.
     - Remote GitHub Actions CI & npm publish: `NOT PERFORMED` (no git remote configured; awaits user approval per Deploy Rule).
 - **Status:** `Cycle 1 Complete — Gate 2 Verified (Ready for Git Push / npm Publish)`
+
+## Cycle 1 — Handoff: Archify Architecture Diagram, README & GitHub Push
+
+- **Timestamp:** 2026-12-10
+- **Artifacts Added:**
+  - `docs/architecture.png`: High-DPI static architecture diagram rendered from the Archify-finalized `.archify/architecture-apigraft-20261210-135100/apigraft.html` (`17` verified source references at `7a42039e74672f40a532b594193c1ec705e9cc3f`).
+  - `README.md`: Project overview, embedded architecture diagram, CLI command reference, security containment summary, and exit codes.
+  - `.gitignore`: Added `.archify/` scratch directory.
