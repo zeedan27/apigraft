@@ -145,3 +145,27 @@
   - Live CLI negative-path smoke (`node dist/cli.js diff missing --from abc --to 2 --json`): emitted structured `VALIDATION_ERROR` JSON with `nextStep` and `EXIT=2`.
   - Built-in MCP self-grade: `score: 100`, `letterGrade: "A+"`, `findings: []` (`988` estimated tokens across 6 tools).
 - **Status:** `Phase 4 Complete — Stopped at Phase 4 Checkpoint (Awaiting User Sign-Off for Phase 5)`
+
+## Cycle 1 — Phase 5: Execution (Gate 2, CI/CD & Handoff)
+
+- **Timestamp:** 2026-12-10
+- **Artifacts Finalized:**
+  - `.github/workflows/ci.yml`: 40-char SHA-pinned GitHub Actions CI (`permissions: contents: read`, `pnpm run check`, `pnpm audit --prod`, compiled CLI + MCP self-grade smoke, `gitleaks`).
+  - `.env.example`: Complete environment variable template (`APIGRAFT_HOME`, `APIGRAFT_VAULT_KEY`, `APIGRAFT_DAILY_BUDGET_USD`, `APIGRAFT_BASE_URL`, `APIGRAFT_ALLOW_WRITES`, LLM provider keys, zero values).
+  - `package.json`: Scoped `"files": ["dist", "skills"]` for clean npm packaging.
+  - `architecture/maintenance.md`: Finalized operational runbooks, release & rollback procedures, secret rotation, and Deferred layer revisit triggers.
+  - `src/cli-commands.ts`: Bounded `--min-score` (`0..100`) and `--port` (`0..65535`) integer validation.
+- **Adversarial Review:** Caught and fixed `APIGRAFT_STATE_DIR` → `APIGRAFT_HOME` + `APIGRAFT_VAULT_KEY` in `.env.example` / `architecture/maintenance.md`, corrected `ledger/ai-spend.jsonl` & `vault/.vault.key` paths and `/healthz/ready` description in `architecture/maintenance.md`, added `pnpm/action-setup` `version: "11.5.1"` in `.github/workflows/ci.yml`, and bounded `--min-score`/`--port` in `src/cli-commands.ts`. Guard the Bar: 0 violations.
+- **Gate 2 Verification Summary:**
+  - **`Local Checks`: `PASS`**
+    - `pnpm run check`: passed (`biome check .` 77 files, `tsc --noEmit` 0 errors, `vitest run` 63/63 tests across 11 files, `tsup` ESM + DTS build succeeded).
+    - `pnpm audit --prod`: `No known vulnerabilities found`.
+    - `npm pack --dry-run`: 90 files (`230.5 kB` packed, `dist/`, `skills/apigraft/SKILL.md`, `package.json` only).
+    - `gitleaks detect --source . --no-banner`: 0 real secrets; 3 synthetic test-fixture hits in `tests/security.test.ts:106,108,132` (commit `78b04974` redaction unit tests).
+    - Live compiled CLI negative-path observability proof (`node dist/cli.js call smoke-api createItem --json`): `EXIT=4`, `WRITE_NOT_ALLOWED` JSON envelope, and correlated entry recorded in `<stateRoot>/logs/runtime.jsonl`.
+    - Built-in MCP self-grade: `100 / 100` (`A+`, `0` findings).
+  - **`Target Acceptance`:**
+    - Compiled CLI, loopback HTTP/MCP, and headless runtime checks: `VERIFIED`.
+    - Co-Pilot Live Verification (`--cdp` user-launched Chrome attach): `NOT PERFORMED` (`[PENDING CO-PILOT VERIFICATION]` — requires interactive user consent on `chrome://inspect/#remote-debugging`).
+    - Remote GitHub Actions CI & npm publish: `NOT PERFORMED` (no git remote configured; awaits user approval per Deploy Rule).
+- **Status:** `Phase 5 Gate 2 Ready — Awaiting Co-Pilot --cdp Verification & Release Sign-Off`

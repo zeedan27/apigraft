@@ -98,7 +98,17 @@
 
 ---
 
-## Macro Blueprint (High-Level Phase 5 — Detailed Upon Phase Entry)
+## Phase 5: E — Execution (Gate 2, CI/CD & Handoff)
 
-- **Phase 5: E — Execution (Gate 2, CI/CD & Handoff)**
-  - Satisfy Gate 2 Production Readiness checklist (canonical `pnpm run check`, secret scan, live negative-path runtime + JSONL log proof, GitHub Actions CI with 40-char pinned SHAs, Co-Pilot Live Verification on `--cdp` user Chrome attach, and finalized `architecture/maintenance.md`).
+- [x] **Step 1:** Expand Phase 5 checklist and Co-Pilot Live Verification table in `task_plan.md`
+- [x] **Step 2:** Add pinned GitHub Actions CI (`.github/workflows/ci.yml` with 40-char SHAs), complete `.env.example`, and scope npm `"files"` in `package.json`
+- [x] **Step 3:** Finalize `architecture/maintenance.md` (operational runbooks, release & rollback procedures, secret rotation, and Deferred layer revisit triggers)
+- [x] **Step 4:** Execute Gate 2 automated verifications (`pnpm run check`, `gitleaks detect`, `pnpm audit --prod`, `npm pack --dry-run`, and live compiled CLI negative-path + JSONL log observability proof)
+- [x] **Step 5:** Run final read-only adversarial code review (`requesting-code-review`) on Phase 4–5 changes
+- [x] **Step 6:** Record Gate 2 proof (`Local Checks` vs. `Target Acceptance`) in `progress.md`, update `AGENTS.md`, commit named files, and stop for Co-Pilot / release sign-off
+
+### Co-Pilot Live Verification Checklist (OS / Browser Boundary)
+
+| Boundary                     | User Action on Compiled App                                                                                                                                                                                             | Expected UI / OS Behavior                                                                                                             | Live Log / Telemetry Evidence Inspected by Agent                                                                                       | Status                            |
+| ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------- |
+| Headed Chrome `--cdp` attach | Launch Chrome with remote debugging enabled (`chrome://inspect/#remote-debugging`), then run `node dist/cli.js capture <url> --cdp http://127.0.0.1:9222 --spec-id <slug> --json` and approve the Chrome consent prompt | Chrome displays remote-debugging consent prompt; upon approval, `capture` records HAR traffic and persists `<slug>` `GraftSpec` rev 1 | Correlated JSONL entries in `~/.apigraft/logs/runtime.jsonl` + saved spec in `~/.apigraft/specs/<slug>.json` (zero raw cookies/tokens) | `[PENDING CO-PILOT VERIFICATION]` |

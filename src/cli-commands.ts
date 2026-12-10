@@ -22,7 +22,11 @@ const DEFAULT_IO: CliIo = {
 	stderr: (text) => process.stderr.write(`${text}\n`),
 };
 
-function parseIntOption(raw: unknown, flagName: string): number | undefined {
+function parseIntOption(
+	raw: unknown,
+	flagName: string,
+	bounds?: { min?: number; max?: number },
+): number | undefined {
 	if (raw === undefined) return undefined;
 	const n = Number(raw);
 	if (!Number.isInteger(n)) {
@@ -31,6 +35,17 @@ function parseIntOption(raw: unknown, flagName: string): number | undefined {
 			`Invalid integer for ${flagName}: '${String(raw)}'.`,
 			false,
 			`Pass a valid integer for ${flagName}.`,
+		);
+	}
+	if (
+		(bounds?.min !== undefined && n < bounds.min) ||
+		(bounds?.max !== undefined && n > bounds.max)
+	) {
+		throw new ApigraftError(
+			"VALIDATION_ERROR",
+			`Out-of-range integer for ${flagName}: ${n}.`,
+			false,
+			`Pass an integer between ${bounds?.min ?? "-Infinity"} and ${bounds?.max ?? "Infinity"} for ${flagName}.`,
 		);
 	}
 	return n;
@@ -452,7 +467,10 @@ export function createCliProgram(
 		.option("--allow-local", "Allow loopback/private URLs")
 		.option("--json", "Emit JSON output")
 		.action(async (target: string, opts: Record<string, unknown>) => {
-			const minScore = parseIntOption(opts.minScore, "--min-score");
+			const minScore = parseIntOption(opts.minScore, "--min-score", {
+				min: 0,
+				max: 100,
+			});
 			const fmt = String(opts.format ?? "json");
 			if (
 				fmt !== "json" &&
@@ -572,7 +590,10 @@ export function createCliProgram(
 					"Use one of: stdio, http.",
 				);
 			}
-			const minScore = parseIntOption(opts.minScore, "--min-score");
+			const minScore = parseIntOption(opts.minScore, "--min-score", {
+				min: 0,
+				max: 100,
+			});
 			const [{ resolveStateRoot }, { SpecStore }, { compileSpec }] =
 				await Promise.all([
 					import("./storage/paths.js"),
@@ -762,7 +783,7 @@ export function createCliProgram(
 			const handle = await startMockServer({
 				spec,
 				harJson,
-				port: parseIntOption(opts.port, "--port"),
+				port: parseIntOption(opts.port, "--port", { min: 0, max: 65535 }),
 			});
 			io.stdout(JSON.stringify({ url: handle.url, port: handle.port }));
 		});
@@ -786,7 +807,7 @@ export function createCliProgram(
 					: resolveStateRoot();
 			const handle = await startHttpServer({
 				stateRoot,
-				port: parseIntOption(opts.port, "--port"),
+				port: parseIntOption(opts.port, "--port", { min: 0, max: 65535 }),
 				bearerToken: typeof opts.token === "string" ? opts.token : undefined,
 				allowLocal: opts.allowLocal === true,
 				allowWrites: opts.allowWrites === true,
@@ -819,7 +840,7 @@ export function createCliProgram(
 					"Use one of: stdio, http.",
 				);
 			}
-			const port = parseIntOption(opts.port, "--port");
+			const port = parseIntOption(opts.port, "--port", { min: 0, max: 65535 });
 			const [
 				{ resolveStateRoot },
 				{ startBuiltinMcpHttp, startBuiltinMcpStdio },
