@@ -75,3 +75,9 @@
 - **Adversarial + Blind Review:** Caught and fixed IPv6 `::ffff:7f00:1` WHATWG URL normalization & uncompressed `0:0:0:0:0:0:0:1` bypass, DNS-rebinding TOCTOU (now pinned via `node:http`/`node:https` custom `lookup` + TLS SNI), `204` null-body `Response`, `x-api-key`/`x-auth-token` cross-origin redirect stripping, per-vault local `.vault.key` replacing hardcoded passphrase + `VALIDATION_ERROR` on invalid envelope, strict Zod `SpendLedgerRowSchema` + `NaN`/negative `costUsd` rejection, and `Basic`/inline header/query/`Error`/`Headers` redaction. Guard the Bar: 0 violations.
 - **Verification:** `pnpm run check` passed (`biome check .` 30 files, 0 warnings/errors; `tsc --noEmit` 0 errors; `vitest run` 15/15 tests passed; `tsup` ESM + DTS build succeeded); `ZERO_TRACES_VERIFIED`.
 - **Status:** `Batch 1 (Slices 1–2) Complete — Stopped at Slice-Batch Checkpoint`
+
+### Slice 3: Static & Spec Ingestion
+
+- **Files:** `architecture/ingest.md`, `src/ingest/index.ts`, `src/ingest/openapi.ts`, `src/ingest/graphql.ts`, `src/ingest/brief.ts`, `src/ingest/codebase.ts`, `tests/ingest.test.ts`
+- **Adversarial Review:** Caught and fixed `finalizeIngestedSpec` `VALIDATION_ERROR` wrapping + `persist`/`store` wiring across all 4 direct ingesters, `detectFormatFromContent` OpenAPI YAML vs. GraphQL ordering & query-string stripping, forward-referenced GraphQL `input` resolution with cycle guard, `extractBaseUrl` explicit override, and `ingestCodebase` non-directory check. Guard the Bar: 0 violations.
+- **Verification:** `pnpm run check` passed (`biome check .` 37 files, 0 warnings/errors; `tsc --noEmit` 0 errors; `vitest run` 22/22 tests passed; `tsup` ESM + DTS build succeeded).

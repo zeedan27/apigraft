@@ -62,7 +62,7 @@
   - _Consumes:_ Slice 1 (`ApigraftError`, `VaultEnvelopeSchema`, `assertSafePath`, `GraftSpec`).
   - _Produces:_ `redactValue`/`assertNoSecretsInSpec`, `SealedVault` (`scrypt` + `aes-256-gcm`), `isBlockedIp`/`safeFetch` (connection-time IP + redirect guard), `RuntimeLogger`, `AiBudgetGuard`.
   - _Done Check:_ `tests/security.test.ts` + `pnpm run check` pass; adversarial review + blind pass clean.
-- [ ] **Slice 3: Static & Spec Ingestion** (`src/ingest/{openapi,graphql,brief,codebase,index}.ts` — 5 files)
+- [x] **Slice 3: Static & Spec Ingestion** (`src/ingest/{openapi,graphql,brief,codebase,index}.ts` — 5 files)
   - _Consumes:_ Slices 1–2 (`GraftSpecSchema`, `assertNoSecretsInSpec`, `safeFetch`, `SpecStore`).
   - _Produces:_ Deterministic zero-LLM ingestion for OpenAPI 3.x/Swagger 2.0, GraphQL SDL, `brief.yaml`, and TS/Python route scanners with `--include`/`--exclude` glob scoping.
 - [ ] **Slice 4: Web Traffic Learning & HAR/Browser Capture** (`src/learn/{har,diff-learner,browser-capture,index}.ts` — 4 files)
