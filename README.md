@@ -1,3 +1,5 @@
+![apigraft](docs/banner.png)
+
 # apigraft
 
 **Graft a self-healing API, typed SDK, and graded MCP server onto any authorized website, API specification, codebase, or declarative brief via one Canonical Operation IR (`GraftSpec`).**
