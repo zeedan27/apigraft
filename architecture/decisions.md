@@ -58,3 +58,17 @@
 - **Decision:** Add a narrowly scoped `.gitleaks.toml` allowlist (`paths = ['''^tests/security\.test\.ts$''']`) extending default rules (`useDefault = true`), with owner `apigraft maintainers` and revisit trigger `Cycle 2`.
 - **Consequences:**
   - `gitleaks` continues scanning all production source, config, and git history with zero global exemptions while allowing synthetic redaction regression tests to remain in `tests/security.test.ts`.
+
+## ADR-006: Zero-Dependency HTML Structured Extraction, Local BM25 Meta-MCP & 8-Client Config Safety
+
+- **Date:** 2026-12-13
+- **Status:** Accepted
+- **Context:** Modern SSR websites often embed structured data directly inside HTML (`__NEXT_DATA__`, `__NUXT_DATA__`, JSON-LD, semantic `<table>`s) without firing XHR/fetch requests; large specs (`>= 50` operations) exceed `G01`/`G02` context-budget thresholds when compiled statically; and users need safe, atomic MCP server installation across additional CLI/IDE clients including TOML-based configs (`codex`).
+- **Decision:**
+  1. Implement pure-TypeScript linear HTML structured-block extraction (`next-data`, `nuxt-data`, `json-ld`, `html-table`) with zero new npm DOM dependencies and strict inert-data parsing (never `eval`/`vm`), modeled additively on `GraftSpec` v1.0.0 via `source.kind = "html-extract"` and `extraction.htmlSource`.
+  2. Add zero-dependency local BM25 ranking (`k1 = 1.5`, `b = 0.75`, strict `score > 0` floor with honest `emptyReason`) inside `apigraft mcp` (`manage_specs(action="search")`) and optional `compile --mode meta` emitting 3 meta-tools (`search_operations`, `inspect_operation`, `call_operation`) for `mcp-ts` and `mcp-py`.
+  3. Extend `apigraft install` to `8` clients using scoped TOML table replacement (`[mcp_servers.<serverName>]`) for `codex` alongside JSON client installers (`gemini-cli`, `windsurf`, `cline`), validating strict `serverName`/env-key syntax, preserving existing settings/comments, creating `.bak` backups, and writing atomically.
+- **Consequences:**
+  - SSR and static-table websites execute and self-heal over plain HTTP with zero new runtime dependencies.
+  - Agents can discover and invoke hundreds of saved operations or large compiled specs without context bloat.
+  - Client config edits remain safe, reversible, and injection-resistant across JSON and TOML formats.

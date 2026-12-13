@@ -22,6 +22,7 @@ export interface GraftSpec {
 		kind:
 			| "web-learn"
 			| "har-capture"
+			| "html-extract"
 			| "openapi"
 			| "graphql"
 			| "codebase"
@@ -58,6 +59,7 @@ export interface OperationSpec {
 		rootPointer: string; // JSON Pointer (e.g. "/data/items" or "")
 		compactFields: string[];
 		xssiPrefix?: string; // e.g. ")]}',\n"
+		htmlSource?: HtmlSourceSpec; // present when reading SSR/embedded HTML blocks
 	};
 	annotations: {
 		readOnlyHint: boolean;
@@ -65,6 +67,7 @@ export interface OperationSpec {
 		idempotentHint: boolean;
 		openWorldHint: boolean;
 	};
+	warnings?: string[]; // optional <= 10 pre-redacted observational strings (1..240 chars)
 	examples: OperationExample[];
 	healMeta?: {
 		triggerUrlTemplate: string;
@@ -72,6 +75,11 @@ export interface OperationSpec {
 		lastHealAt?: string;
 		consecutiveFailures: number;
 	};
+}
+
+export interface HtmlSourceSpec {
+	kind: "next-data" | "nuxt-data" | "json-ld" | "html-table";
+	selectorIndex?: number; // 0-based deterministic block index (default: 0)
 }
 
 export interface ParamSpec {
@@ -148,6 +156,29 @@ export interface CallEnvelope<T = unknown> {
 }
 ```
 
+### Local BM25 Operation Search Contracts
+
+```ts
+export interface OperationSearchMatch {
+	specId: string;
+	opId: string;
+	resource: string;
+	action: string;
+	method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+	pathTemplate: string;
+	summary: string;
+	readOnlyHint: boolean;
+	score: number; // strictly > 0
+}
+
+export interface OperationSearchReport {
+	query: string;
+	totalIndexedOperations: number;
+	matches: OperationSearchMatch[];
+	emptyReason?: string; // non-empty when matches.length === 0
+}
+```
+
 ### Standardized Error Codes & CLI Exit Codes
 
 | Error Code                   | Meaning                                                                                   | Retryable                         | CLI Exit Code |
@@ -182,11 +213,31 @@ export interface CompileManifest {
 	specId: string;
 	specRevision: number;
 	target: "sdk-ts" | "sdk-py" | "mcp-ts" | "mcp-py";
+	mode?: "static" | "meta"; // default: "static"; "meta" valid only for mcp-ts / mcp-py
 	transport?: "stdio" | "http";
 	outputDir: string;
 	generatedFiles: string[]; // relative paths only
 	toolCount: number;
 	gradeScore: number | null;
+}
+```
+
+### Client Installer & OpenAPI Export Contracts
+
+```ts
+export type SupportedClient =
+	| "claude-code" // ~/.claude.json (JSON, root key "mcpServers")
+	| "claude-desktop" // OS app-support claude_desktop_config.json (JSON, "mcpServers")
+	| "cursor" // ~/.cursor/mcp.json (JSON, "mcpServers")
+	| "vscode" // ~/.vscode/mcp.json (JSON, root key "servers")
+	| "gemini-cli" // ~/.gemini/settings.json (JSON, "mcpServers")
+	| "codex" // ~/.codex/config.toml (TOML, table [mcp_servers.<serverName>])
+	| "windsurf" // ~/.codeium/windsurf/mcp_config.json (JSON, "mcpServers")
+	| "cline"; // cline_mcp_settings.json (JSON, "mcpServers")
+
+export interface ExportOpenApiOptions {
+	format: "json" | "yaml";
+	outPath?: string; // when omitted, prints OpenAPI 3.1.0 document to stdout
 }
 ```
 
@@ -238,12 +289,13 @@ export interface GradeReport {
 ```ts
 export interface EvalCase {
 	id: string;
-	toolName: string;
+	toolName: string; // "__none__" when shouldNotTrigger is true
 	args: Record<string, unknown>;
 	expectOk: boolean;
 	expectJsonPaths?: string[];
 	expectErrorCode?: string;
 	naturalLanguagePrompt?: string; // used by `eval --agent`
+	shouldNotTrigger?: boolean; // negative routing assertion
 }
 
 export interface EvalReport {
@@ -317,5 +369,10 @@ export interface VaultEnvelope {
    - `WHEN` a remote fetch or redirect resolves to loopback/private/link-local/metadata IP without CLI `--allow-local` `→ THEN` abort before socket data transfer with `SSRF_BLOCKED` and strip `Authorization` on any cross-origin redirect.
    - `WHEN` `eval --auto-heal` fails on a web-derived spec due to `SCHEMA_DRIFT` `→ THEN` invoke `heal`, generate a `SpecDiffReport`, and re-run `eval` once, reporting both pre-heal and post-heal pass rates.
    - `WHEN` `capture` or Tier 3 `heal` launches a local browser without `--cdp` and Playwright's bundled Chromium binary (plus headless system `msedge`/`chrome` fallback when no explicit `--channel` was specified) is unavailable `→ THEN` fail loudly with `PLAYWRIGHT_BROWSER_MISSING` (exit code `1`) and actionable `npx playwright install chromium`, `--channel`, or `--cdp` instructions.
+   - `WHEN` `ingest` reads an `.html`/`.htm` file or `text/html` URL, or `capture` sees zero XHR/fetch JSON exchanges on a `200 OK` non-challenge page `→ THEN` run deterministic HTML structured extraction (`next-data`, `nuxt-data`, `json-ld`, `html-table`), halt with `CHALLENGE_BLOCKED` / `AUTH_REQUIRED` on challenge/login walls, and fail loudly with `VALIDATION_ERROR` (exit code `2`) if zero structured blocks exist.
+   - `WHEN` `manage_specs(action="search")` or compiled `--mode meta` `search_operations` finds zero indexed operations clearing `bm25Score > 0` `→ THEN` return `matches: []` with a non-empty `emptyReason` explaining no operation matched the query.
+   - `WHEN` `compile --mode meta` is invoked with a non-MCP target (`sdk-ts` or `sdk-py`) `→ THEN` fail loudly with `VALIDATION_ERROR` (exit code `2`).
+   - `WHEN` an `EvalCase` sets `shouldNotTrigger: true` (`toolName: "__none__"`, `expectOk: false`, `expectErrorCode: "OP_NOT_FOUND"`) `→ THEN` `direct` mode expects `OP_NOT_FOUND` and `agent` mode passes only when the model outputs `toolName === "__none__"` with zero upstream invocation.
+   - `WHEN` `learn` or `capture` detects rotating high-entropy headers or known signing/nonce/persisted-query fields (`x-signature`, `x-hmac-*`, `x-hub-signature*`, `x-nonce`, `x-timestamp`, `x-amz-signature`, `x-csrf-token`, GraphQL `extensions.persistedQuery.sha256Hash`) `→ THEN` omit static default baking and record pre-redacted observational messages in `OperationSpec.warnings` without attempting bundle deobfuscation or signing bypass.
    - **Invariant 1:** Zero raw secrets, cookies, or API keys ever appear in `GraftSpec`, `GradeReport`, `CompileManifest`, `SKILL.md`, or `runtime.jsonl`.
    - **Invariant 2:** Every compiled file path resolves strictly within the validated `outputDir` after symlink resolution and Windows reserved-name checks.
