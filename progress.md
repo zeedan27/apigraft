@@ -132,3 +132,20 @@
     4. `src/runtime/bm25.ts` & `src/compile/mcp-ts.ts`: switched tie-breaking from `localeCompare` to code-point `<`/`>` comparison for cross-locale determinism.
     5. `tests/server-cli.test.ts`: added scoped `manage_specs(action="search", specId=...)` and `limit: true` rejection assertions.
 - **Status:** `Batch 2 Complete (Slices 3–4) — Stopped at Slice-Batch Checkpoint (Next: Slice 5)`
+
+---
+
+## Cycle 3 — Phase 3, Slice 5: Expanded 8-Client Installer & Standalone OpenAPI 3.1 Export (`apigraft export`)
+
+- **Timestamp:** 2026-12-14
+- **Scope (`5` code files, `2` SOPs, `2` test files):**
+  - `src/contracts/envelopes.ts`, `src/compile/install.ts`, `src/compile/openapi-export.ts` (new), `src/index.ts`, `src/cli-commands.ts`
+  - `architecture/compile-and-install.md`, `architecture/server-and-cli.md`
+  - `tests/compile-install.test.ts`, `tests/server-cli.test.ts`
+- **TDD Red → Green Proof:**
+  - Red run (`pnpm vitest run tests/compile-install.test.ts tests/server-cli.test.ts`): failed on missing `src/compile/openapi-export.js` and unknown `export` CLI command (`exitCode = 2`).
+  - Green run (`pnpm run check`): exit `0` — `biome check .` (`83` files, `0` warnings, `0` errors), `tsc --noEmit` (`0` errors), `vitest run` (`11/11` files, `86/86` tests passed, including 8-client installer idempotency + TOML-safe `codex`, OpenAPI `3.1.0` JSON/YAML export + `ingestOpenApi` round-trip, and CLI `export`/`install codex`/`ingest --format html`), `tsup` ESM + DTS build clean (`buildSpecOpenApiDocument` avoids `TS2308` collision with `http-server.ts`'s `buildOpenApiDocument`).
+- **Guard the Bar & Adversarial Review (fresh read-only subagent):**
+  - Guard the Bar: `0` loosenings (protected configs untouched, zero skipped/weakened tests, zero suppressions, zero `TODO`/stubs).
+  - Adversarial review verdict: `NO CRITICAL/IMPORTANT FINDINGS`; hardened `parseTomlStringArray` character scanning (for apostrophes in double-quoted args) and multi-line array bracket check in `src/compile/install.ts`, re-verified with `pnpm run check` exit `0`.
+- **Status:** `Slice 5 Complete — Ready for Slice 6`

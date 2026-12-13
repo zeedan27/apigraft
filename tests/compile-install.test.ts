@@ -13,14 +13,17 @@ import { pathToFileURL } from "node:url";
 import { runInNewContext } from "node:vm";
 import { afterEach, describe, expect, it } from "vitest";
 import { compileSpec, installMcpClientConfig } from "../src/compile/install.js";
+import { exportOpenApiDocument } from "../src/compile/openapi-export.js";
 import { ensureGroupedSpec, writeCompiledFile } from "../src/compile/sdk-ts.js";
 import {
 	CompileManifestSchema,
 	EvalCaseSchema,
+	SupportedClientSchema,
 } from "../src/contracts/envelopes.js";
 import type { GraftSpec } from "../src/contracts/graft-spec.js";
 import { gradeTools } from "../src/grade/rules.js";
 import { loadToolsFromTarget } from "../src/grade/target.js";
+import { ingestOpenApi } from "../src/ingest/openapi.js";
 
 const tempDirs: string[] = [];
 
@@ -1093,5 +1096,239 @@ describe("Slice 7: Multi-Target SDK/MCP Compiler & Client Installer", () => {
 			outputDir: join(makeTempDir(), "mcp-py-static-mode"),
 		});
 		expect(staticPy.mode).toBe("static");
+	});
+
+	it("installs MCP config idempotently across all 8 clients including TOML-safe codex", () => {
+		expect(SupportedClientSchema.options).toEqual([
+			"claude-code",
+			"claude-desktop",
+			"cursor",
+			"vscode",
+			"gemini-cli",
+			"codex",
+			"windsurf",
+			"cline",
+		]);
+
+		const home = makeTempDir("apigraft-8clients-");
+		// JSON clients: gemini-cli, windsurf, cline (default paths via homeDir)
+		for (const client of ["gemini-cli", "windsurf", "cline"] as const) {
+			const first = installMcpClientConfig({
+				client,
+				serverName: "petstore",
+				command: "node",
+				args: ["dist/server.js"],
+				env: { API_REF: "pet_ref" },
+				homeDir: home,
+				platform: "linux",
+			});
+			expect(first.changed).toBe(true);
+			expect(first.backupPath).toBeNull();
+			expect(existsSync(first.configPath)).toBe(true);
+
+			// Inject unrelated top-level key and verify preservation + .bak + idempotency
+			const existing = JSON.parse(
+				readFileSync(first.configPath, "utf8"),
+			) as Record<string, unknown>;
+			existing.theme = "dark";
+			writeFileSync(
+				first.configPath,
+				JSON.stringify(existing, null, 2),
+				"utf8",
+			);
+
+			const repeat = installMcpClientConfig({
+				client,
+				serverName: "petstore",
+				command: "node",
+				args: ["dist/server.js"],
+				env: { API_REF: "pet_ref" },
+				homeDir: home,
+				platform: "linux",
+			});
+			expect(repeat.changed).toBe(false);
+			expect(repeat.backupPath).toBeNull();
+
+			const updated = installMcpClientConfig({
+				client,
+				serverName: "petstore",
+				command: "node",
+				args: ["dist/server-v2.js"],
+				env: { API_REF: "pet_ref" },
+				homeDir: home,
+				platform: "linux",
+			});
+			expect(updated.changed).toBe(true);
+			expect(updated.backupPath).toBe(`${first.configPath}.bak`);
+			expect(existsSync(`${first.configPath}.bak`)).toBe(true);
+			const parsedUpdated = JSON.parse(
+				readFileSync(first.configPath, "utf8"),
+			) as Record<string, unknown>;
+			expect(parsedUpdated.theme).toBe("dark");
+		}
+
+		// Codex TOML client
+		const codexPath = join(home, ".codex", "config.toml");
+		const initialToml = [
+			"# User global codex config",
+			'model = "gpt-5"',
+			"",
+			"[mcp_servers.other]",
+			'command = "python"',
+			'args = ["other.py"]',
+			"",
+		].join("\n");
+		installMcpClientConfig({
+			client: "codex",
+			serverName: "other",
+			command: "python",
+			args: ["other.py"],
+			homeDir: home,
+		});
+		writeFileSync(codexPath, initialToml, "utf8");
+
+		const codexCreate = installMcpClientConfig({
+			client: "codex",
+			serverName: "petstore",
+			command: "node",
+			args: ["dist/server.js"],
+			env: { API_TOKEN: "env_ref", EXTRA_FLAG: "1" },
+			homeDir: home,
+		});
+		expect(codexCreate.changed).toBe(true);
+		expect(codexCreate.configPath).toBe(codexPath);
+		expect(codexCreate.backupPath).toBe(`${codexPath}.bak`);
+		expect(existsSync(`${codexPath}.bak`)).toBe(true);
+
+		const afterCreate = readFileSync(codexPath, "utf8");
+		expect(afterCreate).toContain("# User global codex config");
+		expect(afterCreate).toContain('model = "gpt-5"');
+		expect(afterCreate).toContain("[mcp_servers.other]");
+		expect(afterCreate).toContain("[mcp_servers.petstore]");
+		expect(afterCreate).toContain('command = "node"');
+		expect(afterCreate).toContain('args = ["dist/server.js"]');
+		expect(afterCreate).toContain("[mcp_servers.petstore.env]");
+		expect(afterCreate).toContain('API_TOKEN = "env_ref"');
+
+		// Idempotent repeat with reversed env key order
+		const codexRepeat = installMcpClientConfig({
+			client: "codex",
+			serverName: "petstore",
+			command: "node",
+			args: ["dist/server.js"],
+			env: { EXTRA_FLAG: "1", API_TOKEN: "env_ref" },
+			homeDir: home,
+		});
+		expect(codexRepeat.changed).toBe(false);
+		expect(codexRepeat.backupPath).toBeNull();
+
+		// Update args replaces section cleanly without duplicating table header
+		const codexUpdate = installMcpClientConfig({
+			client: "codex",
+			serverName: "petstore",
+			command: "node",
+			args: ["dist/server-v2.js"],
+			env: { API_TOKEN: "env_ref", EXTRA_FLAG: "1" },
+			homeDir: home,
+		});
+		expect(codexUpdate.changed).toBe(true);
+		const afterUpdate = readFileSync(codexPath, "utf8");
+		expect(afterUpdate.match(/\[mcp_servers\.petstore\]/g)?.length).toBe(1);
+		expect(afterUpdate).toContain('args = ["dist/server-v2.js"]');
+		expect(afterUpdate).toContain("[mcp_servers.other]");
+
+		// Injection & invalid key rejections
+		expect(() =>
+			installMcpClientConfig({
+				client: "codex",
+				serverName: "bad]\n[evil",
+				command: "node",
+				configPath: codexPath,
+			}),
+		).toThrow(/Invalid serverName/i);
+		expect(() =>
+			installMcpClientConfig({
+				client: "codex",
+				serverName: "petstore",
+				command: "node",
+				env: { "BAD-KEY": "1" },
+				configPath: codexPath,
+			}),
+		).toThrow(/Invalid env key/i);
+		expect(() =>
+			installMcpClientConfig({
+				client: "codex",
+				serverName: "petstore",
+				command: "node\n[evil]",
+				configPath: codexPath,
+			}),
+		).toThrow(/control character/i);
+	});
+
+	it("exports secret-free OpenAPI 3.1.0 JSON/YAML and round-trips cleanly through ingestOpenApi", () => {
+		const spec = makePetStoreSpec();
+		const outDir = makeTempDir("apigraft-export-");
+		const jsonOut = join(outDir, "openapi.json");
+		const yamlOut = join(outDir, "openapi.yaml");
+
+		const jsonRes = exportOpenApiDocument(spec, {
+			format: "json",
+			outPath: jsonOut,
+		});
+		expect(jsonRes.outPath).toBe(jsonOut);
+		expect(existsSync(jsonOut)).toBe(true);
+		const parsedDoc = JSON.parse(jsonRes.content) as {
+			openapi: string;
+			servers: Array<{ url: string }>;
+			paths: Record<string, Record<string, unknown>>;
+			components?: { securitySchemes?: Record<string, unknown> };
+		};
+		expect(parsedDoc.openapi).toBe("3.1.0");
+		expect(parsedDoc.servers[0]?.url).toBe("https://petstore.example.com");
+		expect(parsedDoc.paths["/pets"]?.get).toBeDefined();
+		expect(parsedDoc.paths["/pets/{petId}"]?.get).toBeDefined();
+		expect(parsedDoc.paths["/pets/{petId}"]?.delete).toBeDefined();
+		expect(parsedDoc.paths["/catalog/search"]?.get).toBeDefined();
+		expect(parsedDoc.components?.securitySchemes?.petstore_token).toBeDefined();
+
+		const yamlRes = exportOpenApiDocument(spec, {
+			format: "yaml",
+			outPath: yamlOut,
+		});
+		expect(existsSync(yamlOut)).toBe(true);
+		expect(yamlRes.content).toContain("openapi: 3.1.0");
+
+		// Round-trip both JSON and YAML through ingestOpenApi
+		const reingestedJson = ingestOpenApi(jsonRes.content, {
+			specId: "roundtrip-json",
+		});
+		const reingestedYaml = ingestOpenApi(yamlRes.content, {
+			specId: "roundtrip-yaml",
+		});
+		expect(reingestedJson.operations.length).toBe(spec.operations.length);
+		expect(reingestedYaml.operations.length).toBe(spec.operations.length);
+		expect(
+			reingestedJson.operations
+				.map((o) => `${o.method}:${o.pathTemplate}`)
+				.sort(),
+		).toEqual(
+			spec.operations.map((o) => `${o.method}:${o.pathTemplate}`).sort(),
+		);
+		expect(
+			reingestedYaml.operations
+				.map((o) => `${o.method}:${o.pathTemplate}`)
+				.sort(),
+		).toEqual(
+			spec.operations.map((o) => `${o.method}:${o.pathTemplate}`).sort(),
+		);
+
+		// Reject raw secrets
+		const leakySpec: GraftSpec = {
+			...spec,
+			description: "Leaky sk-1234567890abcdef1234567890abcdef",
+		};
+		expect(() => exportOpenApiDocument(leakySpec, { format: "json" })).toThrow(
+			/secret/i,
+		);
 	});
 });

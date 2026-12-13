@@ -154,6 +154,22 @@ export const CompileTargetSchema = z.enum([
 
 export const CompileModeSchema = z.enum(["static", "meta"]);
 
+export const SupportedClientSchema = z.enum([
+	"claude-code",
+	"claude-desktop",
+	"cursor",
+	"vscode",
+	"gemini-cli",
+	"codex",
+	"windsurf",
+	"cline",
+]);
+
+export const ExportOpenApiOptionsSchema = z.object({
+	format: z.enum(["json", "yaml"]),
+	outPath: z.string().min(1).optional(),
+});
+
 export const CompileManifestSchema = z.object({
 	schemaVersion: z.literal(1),
 	specId: z.string().min(1),
@@ -272,6 +288,8 @@ export type OperationSearchMatch = z.infer<typeof OperationSearchMatchSchema>;
 export type OperationSearchReport = z.infer<typeof OperationSearchReportSchema>;
 export type CompileTarget = z.infer<typeof CompileTargetSchema>;
 export type CompileMode = z.infer<typeof CompileModeSchema>;
+export type SupportedClient = z.infer<typeof SupportedClientSchema>;
+export type ExportOpenApiOptions = z.infer<typeof ExportOpenApiOptionsSchema>;
 export type CompileManifest = z.infer<typeof CompileManifestSchema>;
 export type GradeRuleId = z.infer<typeof GradeRuleIdSchema>;
 export type GradeReport = z.infer<typeof GradeReportSchema>;

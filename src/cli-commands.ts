@@ -1,13 +1,14 @@
 import { existsSync, readFileSync } from "node:fs";
 import { Command, CommanderError } from "commander";
-import type { SupportedClient } from "./compile/install.js";
 import {
 	ApigraftError,
 	CompileModeSchema,
 	CompileTargetSchema,
 	type EvalCase,
 	EvalCaseSchema,
+	ExportOpenApiOptionsSchema,
 	exitCodeForError,
+	SupportedClientSchema,
 } from "./contracts/envelopes.js";
 import type { GraftSpec } from "./contracts/graft-spec.js";
 
@@ -68,13 +69,6 @@ function parseNonEmptyStringOption(
 	}
 	return trimmed;
 }
-
-const SUPPORTED_CLIENTS = new Set<SupportedClient>([
-	"claude-code",
-	"claude-desktop",
-	"cursor",
-	"vscode",
-]);
 
 function parseJsonArg(
 	raw: string | undefined,
@@ -144,9 +138,9 @@ export function createCliProgram(
 	program
 		.command("ingest <source>")
 		.description(
-			"Deterministically ingest OpenAPI, Swagger, GraphQL SDL, brief.yaml, or codebase routes.",
+			"Deterministically ingest OpenAPI, Swagger, GraphQL SDL, brief.yaml, HTML, or codebase routes.",
 		)
-		.option("--format <format>", "openapi|graphql|brief|codebase")
+		.option("--format <format>", "openapi|graphql|brief|codebase|html")
 		.option("--spec-id <specId>", "Override generated specId")
 		.option("--base-url <url>", "Override base URL")
 		.option("--include <globs...>", "Include glob patterns for codebase scan")
@@ -162,6 +156,7 @@ export function createCliProgram(
 					ingestBrief,
 					ingestCodebase,
 					ingestGraphql,
+					ingestHtml,
 					ingestOpenApi,
 					ingestSource,
 				},
@@ -194,7 +189,12 @@ export function createCliProgram(
 				spec = await ingestSource(source, ingestOpts);
 			} else if (fmt === "codebase") {
 				spec = ingestCodebase(source, ingestOpts);
-			} else if (fmt === "openapi" || fmt === "graphql" || fmt === "brief") {
+			} else if (
+				fmt === "openapi" ||
+				fmt === "graphql" ||
+				fmt === "brief" ||
+				fmt === "html"
+			) {
 				if (!existsSync(source)) {
 					throw new ApigraftError(
 						"VALIDATION_ERROR",
@@ -209,13 +209,15 @@ export function createCliProgram(
 						? ingestOpenApi(content, ingestOpts)
 						: fmt === "graphql"
 							? ingestGraphql(content, ingestOpts)
-							: ingestBrief(content, ingestOpts);
+							: fmt === "html"
+								? ingestHtml(content, ingestOpts)
+								: ingestBrief(content, ingestOpts);
 			} else {
 				throw new ApigraftError(
 					"VALIDATION_ERROR",
 					`Unsupported ingest format '${fmt}'.`,
 					false,
-					"Use one of: openapi, graphql, brief, codebase.",
+					"Use one of: openapi, graphql, brief, codebase, html.",
 				);
 			}
 			io.stdout(
@@ -655,9 +657,94 @@ export function createCliProgram(
 		});
 
 	program
+		.command("export <specIdOrFile>")
+		.description(
+			"Export a GraftSpec as a standalone, secret-free OpenAPI 3.1.0 JSON or YAML document.",
+		)
+		.option("--format <format>", "json|yaml", "json")
+		.option("--out <file>", "Output file path (omit to print to stdout)")
+		.option("--state-root <dir>", "State root override")
+		.option("--json", "Emit JSON output")
+		.action(async (specIdOrFile: string, opts: Record<string, unknown>) => {
+			const parsedExportOpts = ExportOpenApiOptionsSchema.safeParse({
+				format: opts.format ?? "json",
+				outPath: typeof opts.out === "string" ? opts.out : undefined,
+			});
+			if (!parsedExportOpts.success) {
+				throw new ApigraftError(
+					"VALIDATION_ERROR",
+					`Unsupported export options: ${parsedExportOpts.error.issues[0]?.message ?? "invalid options"}`,
+					false,
+					"Use --format json|yaml and an optional non-empty --out path.",
+				);
+			}
+			const [
+				{ resolveStateRoot },
+				{ SpecStore },
+				{ GraftSpecSchema },
+				{ exportOpenApiDocument },
+			] = await Promise.all([
+				import("./storage/paths.js"),
+				import("./storage/spec-store.js"),
+				import("./contracts/graft-spec.js"),
+				import("./compile/openapi-export.js"),
+			]);
+			const stateRoot =
+				typeof opts.stateRoot === "string"
+					? opts.stateRoot
+					: resolveStateRoot();
+			let spec: GraftSpec;
+			if (existsSync(specIdOrFile)) {
+				let parsedJson: unknown;
+				try {
+					parsedJson = JSON.parse(readFileSync(specIdOrFile, "utf8"));
+				} catch (error) {
+					throw new ApigraftError(
+						"VALIDATION_ERROR",
+						`Failed to parse GraftSpec JSON file '${specIdOrFile}'.`,
+						false,
+						"Ensure the file contains valid GraftSpec JSON.",
+						{ cause: error },
+					);
+				}
+				const parsedSpec = GraftSpecSchema.safeParse(parsedJson);
+				if (!parsedSpec.success) {
+					throw new ApigraftError(
+						"VALIDATION_ERROR",
+						`Invalid GraftSpec in '${specIdOrFile}': ${parsedSpec.error.issues[0]?.message ?? "schema error"}`,
+						false,
+						"Provide a valid GraftSpec v1.0.0 JSON file.",
+					);
+				}
+				spec = parsedSpec.data;
+			} else {
+				spec = new SpecStore(stateRoot).load(specIdOrFile);
+			}
+			const result = exportOpenApiDocument(spec, parsedExportOpts.data);
+			if (result.outPath) {
+				io.stdout(
+					opts.json
+						? JSON.stringify(
+								{
+									ok: true,
+									format: result.format,
+									outPath: result.outPath,
+									operationCount: result.operationCount,
+								},
+								null,
+								2,
+							)
+						: `Exported OpenAPI 3.1.0 (${result.format}, ${result.operationCount} ops) to ${result.outPath}`,
+				);
+			} else {
+				io.stdout(result.content.replace(/\n$/, ""));
+			}
+		});
+
+	program
 		.command("install <client> <serverName>")
 		.description(
-			"Idempotently install an MCP server entry for claude-code, claude-desktop, cursor, or vscode.",
+			"Idempotently install an MCP server entry for claude-code, claude-desktop, cursor, vscode, gemini-cli, codex, windsurf, or cline.",
 		)
 		.requiredOption("--command <cmd>", "Executable command")
 		.option("--args <csv>", "Comma-separated command arguments")
@@ -669,17 +756,18 @@ export function createCliProgram(
 				serverName: string,
 				opts: Record<string, unknown>,
 			) => {
-				if (!SUPPORTED_CLIENTS.has(client as SupportedClient)) {
+				const parsedClient = SupportedClientSchema.safeParse(client);
+				if (!parsedClient.success) {
 					throw new ApigraftError(
 						"VALIDATION_ERROR",
 						`Unsupported MCP client '${client}'.`,
 						false,
-						"Use one of: claude-code, claude-desktop, cursor, vscode.",
+						`Use one of: ${SupportedClientSchema.options.join(", ")}.`,
 					);
 				}
 				const { installMcpClientConfig } = await import("./compile/install.js");
 				const res = installMcpClientConfig({
-					client: client as SupportedClient,
+					client: parsedClient.data,
 					serverName,
 					command: String(opts.command),
 					args:

@@ -1,4 +1,10 @@
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { createServer, request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -644,5 +650,193 @@ describe("Slice 9: Built-in MCP Server, Loopback REST/OpenAPI Server & Full CLI"
 		expect(manifest.mode).toBe("meta");
 		expect(manifest.toolCount).toBe(3);
 		expect(manifest.gradeScore).toBeGreaterThanOrEqual(95);
+	});
+
+	it("supports apigraft export (JSON/YAML), install codex, and ingest --format html via CLI", async () => {
+		const workDir = makeTempDir("apigraft-cli-s5-");
+		const stateRoot = join(workDir, "state");
+		const spec: GraftSpec = {
+			schemaVersion: "1.0.0",
+			specId: "search-api",
+			name: "search-api",
+			title: "Search API",
+			description: "Billing and inventory operations.",
+			version: "1.0.0",
+			revision: 1,
+			createdAt: "2026-12-14T00:00:00.000Z",
+			updatedAt: "2026-12-14T00:00:00.000Z",
+			source: {
+				kind: "openapi",
+				locator: "https://api.example.com/openapi.json",
+				contentHash: "sha256:0123456789abcdef0123456789abcdef",
+			},
+			baseUrl: "https://api.example.com",
+			auth: { kind: "none", authRef: null },
+			operations: [
+				{
+					opId: "refundPayment",
+					resource: "payment",
+					action: "refund",
+					summary: "Refund payment",
+					description: "Issue a full or partial refund for a settled payment.",
+					method: "POST",
+					pathTemplate: "/payments/{id}/refund",
+					params: [],
+					extraction: { rootPointer: "", compactFields: ["id"] },
+					annotations: {
+						readOnlyHint: false,
+						destructiveHint: false,
+						idempotentHint: false,
+						openWorldHint: true,
+					},
+					examples: [],
+				},
+			],
+			toolGroups: [],
+		};
+		const store = new SpecStore(stateRoot);
+		store.save(spec);
+
+		// 1. export JSON to stdout
+		let exportJsonOut = "";
+		const exportJsonCode = await runCli(
+			[
+				"node",
+				"apigraft",
+				"export",
+				"search-api",
+				"--format",
+				"json",
+				"--state-root",
+				stateRoot,
+			],
+			{
+				stdout: (s) => {
+					exportJsonOut += s;
+				},
+				stderr: () => {},
+			},
+		);
+		expect(exportJsonCode).toBe(0);
+		const exportedDoc = JSON.parse(exportJsonOut) as {
+			openapi: string;
+			paths: Record<string, unknown>;
+		};
+		expect(exportedDoc.openapi).toBe("3.1.0");
+		expect(Object.keys(exportedDoc.paths).length).toBeGreaterThan(0);
+
+		// 2. export YAML to --out with --json metadata
+		const yamlPath = join(workDir, "exported.yaml");
+		let exportYamlMeta = "";
+		const exportYamlCode = await runCli(
+			[
+				"node",
+				"apigraft",
+				"export",
+				"search-api",
+				"--format",
+				"yaml",
+				"--out",
+				yamlPath,
+				"--state-root",
+				stateRoot,
+				"--json",
+			],
+			{
+				stdout: (s) => {
+					exportYamlMeta += s;
+				},
+				stderr: () => {},
+			},
+		);
+		expect(exportYamlCode).toBe(0);
+		expect(existsSync(yamlPath)).toBe(true);
+		expect(readFileSync(yamlPath, "utf8")).toContain("openapi: 3.1.0");
+		expect(JSON.parse(exportYamlMeta).outPath).toBe(yamlPath);
+
+		// 3. invalid export format returns exit 2
+		let exportBadErr = "";
+		const exportBadCode = await runCli(
+			[
+				"node",
+				"apigraft",
+				"export",
+				"search-api",
+				"--format",
+				"xml",
+				"--state-root",
+				stateRoot,
+				"--json",
+			],
+			{
+				stdout: () => {},
+				stderr: (s) => {
+					exportBadErr += s;
+				},
+			},
+		);
+		expect(exportBadCode).toBe(2);
+		expect(JSON.parse(exportBadErr).code).toBe("VALIDATION_ERROR");
+
+		// 4. install codex
+		const codexCfg = join(workDir, "codex.toml");
+		let installOut = "";
+		const installCode = await runCli(
+			[
+				"node",
+				"apigraft",
+				"install",
+				"codex",
+				"myserver",
+				"--command",
+				"node",
+				"--args",
+				"dist/server.js",
+				"--config",
+				codexCfg,
+				"--json",
+			],
+			{
+				stdout: (s) => {
+					installOut += s;
+				},
+				stderr: () => {},
+			},
+		);
+		expect(installCode).toBe(0);
+		expect(JSON.parse(installOut).changed).toBe(true);
+		expect(readFileSync(codexCfg, "utf8")).toContain("[mcp_servers.myserver]");
+
+		// 5. ingest --format html
+		const htmlPath = join(workDir, "page.html");
+		writeFileSync(
+			htmlPath,
+			'<!doctype html><html><body><script id="__NEXT_DATA__" type="application/json">{"props":{"pageProps":{"items":[{"id":1,"name":"alpha"}]}}}</script></body></html>',
+			"utf8",
+		);
+		let htmlOut = "";
+		const htmlCode = await runCli(
+			[
+				"node",
+				"apigraft",
+				"ingest",
+				htmlPath,
+				"--format",
+				"html",
+				"--spec-id",
+				"html-cli",
+				"--state-root",
+				stateRoot,
+				"--json",
+			],
+			{
+				stdout: (s) => {
+					htmlOut += s;
+				},
+				stderr: () => {},
+			},
+		);
+		expect(htmlCode).toBe(0);
+		expect(JSON.parse(htmlOut).source.kind).toBe("html-extract");
 	});
 });
