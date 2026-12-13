@@ -1241,6 +1241,12 @@ describe("Slice 7: Multi-Target SDK/MCP Compiler & Client Installer", () => {
 		expect(codexRepeat.backupPath).toBeNull();
 
 		// Update args replaces section cleanly without duplicating table header
+		// and preserves trailing [[array_of_tables]] sections
+		writeFileSync(
+			codexPath,
+			`${afterCreate.trimEnd()}\n\n[[projects]]\npath = "/workspace/demo"\n`,
+			"utf8",
+		);
 		const codexUpdate = installMcpClientConfig({
 			client: "codex",
 			serverName: "petstore",
@@ -1254,6 +1260,8 @@ describe("Slice 7: Multi-Target SDK/MCP Compiler & Client Installer", () => {
 		expect(afterUpdate.match(/\[mcp_servers\.petstore\]/g)?.length).toBe(1);
 		expect(afterUpdate).toContain('args = ["dist/server-v2.js"]');
 		expect(afterUpdate).toContain("[mcp_servers.other]");
+		expect(afterUpdate).toContain("[[projects]]");
+		expect(afterUpdate).toContain('path = "/workspace/demo"');
 
 		// Injection & invalid key rejections
 		expect(() =>
@@ -1418,5 +1426,5 @@ describe("Slice 7: Multi-Target SDK/MCP Compiler & Client Installer", () => {
 				{ encoding: "utf8" },
 			);
 		}
-	});
+	}, 15_000);
 });

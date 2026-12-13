@@ -72,3 +72,12 @@
   - SSR and static-table websites execute and self-heal over plain HTTP with zero new runtime dependencies.
   - Agents can discover and invoke hundreds of saved operations or large compiled specs without context bloat.
   - Client config edits remain safe, reversible, and injection-resistant across JSON and TOML formats.
+
+## ADR-007: Commit-Pinned `gitleaks` Allowlist for Synthetic HTML Redaction Test Vector
+
+- **Date:** 2026-12-14
+- **Status:** Accepted (User Approved)
+- **Context:** `tests/ingest.test.ts` (commit `d332064a32f9f10ca70b2e89da7ca9b1a3d8fcc9`) contains a synthetic `sk-...` test vector to verify HTML secret redaction in `ingestHtml`. Because `gitleaks detect` scans git history, removing the literal in `HEAD` alone leaves the historical commit flagged.
+- **Decision:** Add a narrowly scoped `[[allowlists]]` entry in `.gitleaks.toml` pinned strictly to `commits = ["d332064a32f9f10ca70b2e89da7ca9b1a3d8fcc9"]` and `paths = ['''^tests/ingest\.test\.ts$''']` (owner: `apigraft maintainers`, revisit trigger: `Cycle 4`), and construct the synthetic vector in `tests/ingest.test.ts` via template interpolation so future commits never re-trigger `gitleaks`.
+- **Consequences:**
+  - `gitleaks` continues scanning all production source, configs, and future test commits with zero global exemptions while resolving the false positive on the historical synthetic test fixture.

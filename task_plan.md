@@ -137,9 +137,9 @@
 
 ## Phase 5: E — Execution & Gate 2
 
-- [ ] Update `architecture/maintenance.md` with Cycle 3 operational notes
-- [ ] Run canonical `pnpm run check` (`biome check .`, `tsc --noEmit`, `vitest run`, `tsup`)
-- [ ] Run security & packaging checks: `gitleaks detect --source . --no-banner`, `pnpm audit --prod`, `npm pack --dry-run`
-- [ ] Run live compiled CLI (`node dist/cli.js`) cold-start (`<= 500 ms`) and end-to-end negative-path observability proof (actionable CLI error + correlated `<stateRoot>/logs/runtime.jsonl` entry)
-- [ ] Run final fresh-context read-only adversarial review + Guard the Bar audit across Cycle 3 delta
-- [ ] Record separate `Local Checks` vs. `Target Acceptance` in `progress.md`, update `AGENTS.md`, commit cleanly, and stop for user sign-off (Deploy Rule: no unapproved push/publish)
+- [x] Update `architecture/maintenance.md` with Cycle 3 operational notes
+- [x] Run canonical `pnpm run check` (`biome check .`, `tsc --noEmit`, `vitest run`, `tsup`)
+- [x] Run security & packaging checks: `gitleaks detect --source . --no-banner`, `pnpm audit --prod`, `npm pack --dry-run`
+- [x] Run live compiled CLI (`node dist/cli.js`) cold-start (`<= 500 ms`) and end-to-end negative-path observability proof (actionable CLI error + correlated `<stateRoot>/logs/runtime.jsonl` entry)
+- [x] Run final fresh-context read-only adversarial review + Guard the Bar audit across Cycle 3 delta
+- [x] Record separate `Local Checks` vs. `Target Acceptance` in `progress.md`, update `AGENTS.md`, commit cleanly, and stop for user sign-off (Deploy Rule: no unapproved push/publish)

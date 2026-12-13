@@ -6,3 +6,8 @@ useDefault = true
 [[allowlists]]
 description = "Synthetic test vectors in tests/security.test.ts used to verify the redaction firewall (ADR-005, owner: apigraft maintainers, revisit: Cycle 2)"
 paths = ['''^tests/security\.test\.ts$''']
+
+[[allowlists]]
+description = "Synthetic HTML redaction test vector in commit d332064a (ADR-007, owner: apigraft maintainers, revisit: Cycle 4)"
+commits = ["d332064a32f9f10ca70b2e89da7ca9b1a3d8fcc9"]
+paths = ['''^tests/ingest\.test\.ts$''']

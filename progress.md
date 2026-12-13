@@ -214,3 +214,25 @@
   5. `grade --stdio`: `score = 100` against live stdio JSON-RPC MCP server (exit `0`).
   6. `eval smoke-html` (`shouldNotTrigger: true`, `toolName: "__none__"`): `passRate = 1` (exit `0`).
 - **Status:** `Phase 4 Complete — Stopped at Phase 4 Checkpoint (Next: Phase 5 Gate 2)`
+
+---
+
+## Cycle 3 — Phase 5: Execution & Gate 2 Verification
+
+- **Timestamp:** 2026-12-14
+- **Maintenance & Governance Updates:**
+  - `architecture/maintenance.md`: updated for Cycle 3 operational runbooks (HTML structured extraction, local BM25 & `--mode meta`, OpenAPI 3.1 export, 8-client installer, `grade --stdio`, `eval --agent`).
+  - `ADR-007` (`architecture/decisions.md`) + `.gitleaks.toml`: user-approved commit-pinned `[[allowlists]]` entry (`commits = ["d332064a32f9f10ca70b2e89da7ca9b1a3d8fcc9"]`, `paths = ['''^tests/ingest\.test\.ts$''']`) for synthetic HTML redaction test vector, plus template interpolation in `tests/ingest.test.ts`.
+- **Gate 2 Adversarial Review Findings Resolved In-Phase:**
+  1. `[HIGH]` `src/compile/install.ts`: added `[[...]]` TOML array-of-tables preservation (plus malformed `[[...` header guard) so trailing `[[projects]]` sections in `codex` `config.toml` are never dropped; verified with regression test in `tests/compile-install.test.ts`.
+  2. `[MEDIUM]` `src/ingest/html.ts`: added nested `<table>` depth tracking (ignoring non-table `<table*` prefixes like `<tables>`) matching compiled `sdk-ts`/`mcp-ts` `extractHtmlBlock`.
+  3. `[LOW/MEDIUM]` `src/ingest/html.ts`: applied `redactValue(obj)` to assembled `html-table` rows when `redact: true` so sensitive column keys mask cell values; verified with regression test in `tests/ingest.test.ts`.
+- **Local Checks vs. Target Acceptance:**
+
+| Gate 2 Dimension | Status | Evidence |
+| --- | --- | --- |
+| **Local Checks** | `PASS` | `pnpm run check` exit `0` (`biome check .` 83 files, `tsc --noEmit` 0 errors, `vitest run` `11/11` files / `90/90` tests passed, `tsup` ESM + DTS build clean); `gitleaks detect --source . --no-banner` (`39` commits, `0` leaks); `pnpm audit --prod` (`0` vulnerabilities); `npm pack --dry-run` (`103` files, `307.3 kB`, zero `.env*`/`.tmp/` leaks); Guard the Bar `0` unapproved loosenings. |
+| **Target Acceptance (Compiled CLI, Runtime & Negative-Path Observability)** | `VERIFIED` | `node dist/cli.js --help` cold-start `280.46 ms` (`<= 500 ms`); Phase 4 6-flow compiled CLI smoke (`ingest --format html`, `export`, `compile --mode meta`, `install codex`, `grade --stdio`, `eval` negative trigger); live negative-path `node dist/cli.js call gate2-neg deleteItem --json` exited `4` with `WRITE_NOT_ALLOWED` + actionable `nextStep` and correlated `<stateRoot>/logs/runtime.jsonl` `call.error` entry. |
+| **Target Acceptance (Live Headed Chrome/Edge `--cdp` Co-Pilot Boundary)** | `NOT PERFORMED (requires interactive Co-Pilot headed Chrome/Edge consent; unchanged since Cycle 1)` | Headed `chrome://inspect/#remote-debugging` consent dialog requires live user interaction; headless Playwright + loopback servers verified in automated suite. |
+
+- **Status:** `Cycle 3 Complete — Phase 5 Gate 2 Verified (Stopped for User Release Sign-Off; Deploy Rule Enforced)`

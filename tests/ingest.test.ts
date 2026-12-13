@@ -537,10 +537,11 @@ type Query {
 			"../src/security/redaction.js"
 		);
 
+		const syntheticApiKey = `sk-${"1234567890abcdef1234567890"}`;
 		const richHtml = `<!doctype html>
 <html>
 <head>
-  <script id="__NEXT_DATA__" type="application/json">{"props":{"pageProps":{"items":[{"id":1,"name":"Alpha","apiKey":"sk-1234567890abcdef1234567890"}]}}}</script>
+  <script id="__NEXT_DATA__" type="application/json">{"props":{"pageProps":{"items":[{"id":1,"name":"Alpha","apiKey":"${syntheticApiKey}"}]}}}</script>
   <script id="__NUXT_DATA__" type="application/json">[{"product":"Widget"}, "ok"]</script>
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"Product","name":"First"}</script>
   <script type="application/ld+json; charset=utf-8">{"@context":"https://schema.org","@type":"FAQPage","name":"Second"}</script>
@@ -581,6 +582,20 @@ type Query {
 		expect(tableBlocks[0]?.data).toEqual([
 			{ Plan: "Starter", Price: "$9 & tax", Note: "Bearer [REDACTED]" },
 			{ Plan: "Pro", Price: "$29", Note: "Fast" },
+		]);
+
+		const nestedTableHtml = `<!doctype html><html><body>
+		<table>
+			<thead><tr><th>Service</th><th>password</th></tr></thead>
+			<tbody>
+				<tr><td>db <tables></tables><table><tr><td>inner</td></tr></table></td><td>hunter2</td></tr>
+			</tbody>
+		</table>
+		</body></html>`;
+		const nestedBlocks = extractHtmlBlocks(nestedTableHtml, { redact: true });
+		expect(nestedBlocks).toHaveLength(1);
+		expect(nestedBlocks[0]?.data).toEqual([
+			{ Service: "db inner", password: "[REDACTED]" },
 		]);
 
 		// Performance benchmark: <= 50ms on ~1 MB HTML document

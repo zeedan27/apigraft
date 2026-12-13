@@ -337,7 +337,19 @@ function installCodexTomlConfig(
 					"Fix TOML syntax errors in the Codex config file before installing.",
 				);
 			}
-			if (/^\[[^\]]+\]$/.test(clean)) {
+			if (
+				clean.startsWith("[[") &&
+				!/^\[\[[^[\]]+\]\]$/.test(clean) &&
+				!clean.endsWith(",")
+			) {
+				throw new ApigraftError(
+					"VALIDATION_ERROR",
+					`Malformed TOML table header in '${configPath}': ${clean}`,
+					false,
+					"Fix TOML syntax errors in the Codex config file before installing.",
+				);
+			}
+			if (/^\[\[[^[\]]+\]\]$/.test(clean) || /^\[[^[\]]+\]$/.test(clean)) {
 				currentSection = clean;
 				if (currentSection === serverHeader) {
 					hasServerSection = true;

@@ -1,6 +1,6 @@
 # apigraft — Maintenance, Runbooks & Deferred Triggers
 
-> Layer 1 operational runbook for `apigraft` (Cycle 2 T1 Production CLI, Runtime Engine, Library, Built-in MCP & Loopback REST Server).
+> Layer 1 operational runbook for `apigraft` (Cycle 3 T1 Production CLI, Runtime Engine, Library, Built-in MCP & Loopback REST Server).
 
 ## 1. Operational Runbooks
 
@@ -20,6 +20,15 @@
   - Heal drifted read-only operations: `apigraft heal <specId> <opId> --max-tier 3` (atomically promotes a new `GraftSpec` revision).
   - Browser launch missing (`PLAYWRIGHT_BROWSER_MISSING`, exit code `1`): when neither `--cdp` nor `--channel` is supplied and Playwright's bundled Chromium is absent, `apigraft` automatically tries headless system `msedge` → `chrome`; if none are available, remediate with `npx playwright install chromium`, `--channel <channel>`, or `--cdp <url>`.
   - Anti-bot / login walls (`CHALLENGE_BLOCKED` / `AUTH_REQUIRED`, exit code `4`) halt immediately by policy; never bypass challenges.
+- **HTML Structured Extraction (`ingest --format html`, zero-XHR `capture` fallback, Tier 1/2):**
+  - Parses `__NEXT_DATA__`, `__NUXT_DATA__`, `application/ld+json`, and semantic `<table>` blocks with zero external DOM dependencies under the `10 MB` streaming body cap and Redaction Firewall.
+  - Tier 1 executes `extraction.htmlSource` operations directly over plain HTTP (`accept: text/html,application/xhtml+xml`); Tier 2 rescans shifted HTML block indices/kinds without launching Playwright.
+- **Local BM25 Search & Meta-MCP (`mcp`, `compile --mode meta`):**
+  - `apigraft mcp` (`manage_specs(action="search", query, limit)`) and `compile --mode meta` (`mcp-ts`/`mcp-py` 3-tool servers) rank operations locally with BM25 (`k1 = 1.5`, `b = 0.75`, strict `score > 0` floor + non-empty `emptyReason`).
+- **OpenAPI 3.1 Export, 8-Client Installer, Live Stdio Grading & Agent Evals:**
+  - `apigraft export <specIdOrFile> [--format json|yaml] [--out <file>]` emits secret-free OpenAPI `3.1.0` documents.
+  - `apigraft install` updates `claude-code`, `claude-desktop`, `cursor`, `vscode`, `gemini-cli`, `codex` (TOML `[mcp_servers.<serverName>]`), `windsurf`, and `cline` atomically with `.bak` backups.
+  - `apigraft grade --stdio <cmd> [--stdio-arg <arg>...]` grades live stdio MCP servers (`shell: false`); `apigraft eval --agent` reads provider credentials strictly from `process.env` via `--api-key-env` under `AiBudgetGuard`.
 
 ## 2. Release & Rollback Procedures
 

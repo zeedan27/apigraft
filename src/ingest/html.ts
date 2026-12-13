@@ -237,7 +237,7 @@ function parseTableRows(
 			const key = headers[c] ?? `col_${c + 1}`;
 			obj[key] = values[c] ?? "";
 		}
-		rows.push(obj);
+		rows.push(redact ? (redactValue(obj) as Record<string, string>) : obj);
 	}
 	return rows.length > 0 ? rows : null;
 }
@@ -347,7 +347,26 @@ export function extractHtmlBlocks(
 		if (openEnd === -1) {
 			break;
 		}
-		const closeIdx = lower.indexOf("</table>", openEnd + 1);
+		let depth = 1;
+		let scan = openEnd + 1;
+		let closeIdx = -1;
+		while (scan < lower.length && depth > 0) {
+			const nextOpen = lower.indexOf("<table", scan);
+			const nextClose = lower.indexOf("</table>", scan);
+			if (nextClose === -1) break;
+			if (nextOpen !== -1 && nextOpen < nextClose) {
+				if (/[\s>]/.test(lower[nextOpen + 6] ?? " ")) {
+					depth += 1;
+				}
+				scan = nextOpen + 6;
+			} else {
+				depth -= 1;
+				if (depth === 0) {
+					closeIdx = nextClose;
+				}
+				scan = nextClose + 8;
+			}
+		}
 		if (closeIdx === -1) {
 			break;
 		}
