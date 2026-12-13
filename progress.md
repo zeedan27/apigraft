@@ -42,3 +42,10 @@
 - **Files:** `architecture/compile-and-install.md`, `src/compile/sdk-ts.ts`, `tests/compile-install.test.ts`
 - **Adversarial Review:** Caught and fixed Biome 80-col line wrapping on `authToken`, bearer/cookie-vault ternaries, `path.replace(...)` (width-aware single/multi-line), `headers`/`cookies`, extended `biome check` + strict `tsc` assertions to authenticated `makePetStoreSpec()` + `har-capture` `SKILL.md` note, and added `&& process.env` guard for minimal browser `process` shims. Guard the Bar: 0 violations.
 - **Verification:** `pnpm run check` passed (`biome check .` 79 files, 0 warnings/errors; `tsc --noEmit` 0 errors; `vitest run` 65/65 tests across 11 files; `tsup` ESM + DTS build succeeded).
+
+### Slice 2: Single/Multi-Sample Path-ID Parameterization & Semantic `opId` Derivation
+
+- **Files:** `architecture/learn.md`, `src/learn/diff-learner.ts`, `tests/learn.test.ts`
+- **Adversarial Review:** Caught and fixed all 6 findings: `normalizeOpId` wrapping in `deriveResourceAndOpId` (fixes dotted single segments and `> 64`-char deep paths), `Number.isSafeInteger` guards in `parameterizeSinglePath` and `inferPrimitiveSchema` (keeps Snowflake IDs as `string`), leading-only `v\d+` stripping (preserves `/api/schema/v2`), `isIdLikeSegment` check when `unique.size === 1` across `>= 3` exchanges, `!hasPathParam` guard on `-list`/`-search`, and digit-bearing lowercase kebab-case slug exclusion (`migrate-v1-to-v2-3`). Guard the Bar: 0 violations.
+- **Verification:** `pnpm run check` passed (`biome check .` 79 files, 0 warnings/errors; `tsc --noEmit` 0 errors; `vitest run` 66/66 tests across 11 files; `tsup` ESM + DTS build succeeded).
+- **Status:** `Batch 1 (Slices 1–2) Complete — Stopped at Slice-Batch Checkpoint (Before Slice 3)`

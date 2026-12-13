@@ -45,7 +45,7 @@
   - _Consumes:_ `GraftSpec` v1.0.0 (`src/contracts/graft-spec.ts`), `architecture/compile-and-install.md`.
   - _Produces:_ Browser/MV3-safe `sdk-ts` client (`globalThis.fetch` wrapper + `typeof process !== "undefined"` guard), dead-code-free Biome/strict-`tsc`-clean emitted TypeScript, and observational CORS/`Origin`/`Referer` note in `SKILL.md` for web/HAR specs.
   - _Done Check:_ `tests/compile-install.test.ts` (incl. `this`-bound `fetch`, `process`-absent construction, local Biome + strict `tsc --noUnusedLocals --noUnusedParameters`) + `pnpm run check` pass; adversarial review clean.
-- [ ] **Slice 2: Single/Multi-Sample Path-ID Parameterization & Semantic `opId` Derivation** (`src/learn/diff-learner.ts` — 1 code file; SOP: `architecture/learn.md`; Tests: `tests/learn.test.ts`)
+- [x] **Slice 2: Single/Multi-Sample Path-ID Parameterization & Semantic `opId` Derivation** (`src/learn/diff-learner.ts` — 1 code file; SOP: `architecture/learn.md`; Tests: `tests/learn.test.ts`)
   - _Consumes:_ `NormalizedExchange` (`src/learn/har.ts`), `normalizeResource`/`dedupeOpId` (`src/ingest/index.ts`), `architecture/learn.md`.
   - _Produces:_ `isIdLikeSegment`, `parameterizeSinglePath` (`{id}`/`{id2}` `location: "path"` on `< 3`-example synthesis), and `deriveResourceAndOpId` (strips leading `api`/`rest`/`graphql`/`v\d+` prefixes across both single- and multi-example paths).
   - _Done Check:_ `tests/learn.test.ts` (single-sample HAR IDs, kebab-case slug preservation, UUID/ObjectId/multi-int IDs, multi-example `get_item`) + `pnpm run check` pass; adversarial review clean.

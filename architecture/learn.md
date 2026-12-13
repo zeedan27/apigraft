@@ -19,6 +19,9 @@ Convert HTTP Archive (HAR 1.2) captures and guided Playwright / Chrome CDP brows
    - Infers `extraction.rootPointer` (e.g., `/data/items`) and `compactFields` from response JSON payloads.
    - Validates the held-out verification example against the inferred `pathTemplate` and `expectedShapeHash`, rejecting mismatched shapes or paths with `ApigraftError("VALIDATION_ERROR")`.
    - `clusterExchangesToOperations` groups HAR exchanges by `(method, structuralPathKey)` and synthesizes `OperationSpec[]` + `ToolGroupSpec[]`.
+   - `isIdLikeSegment` deterministically identifies dynamic path segments: pure integers, UUIDs, `>= 8`-char hex tokens containing digits or `>= 16` hex chars, and `>= 16`-char mixed-case/digit base64url/alphanumeric tokens (never lowercase kebab-case route slugs such as `generate-email` or `message-list`).
+   - For `< 3`-example synthesis, `clusterExchangesToOperations` uses `parameterizeSinglePath` to replace ID-like segments with `{id}`/`{id2}` (`location: "path"`, `required: true`) and records captured path args in `examples[0].args`.
+   - Both multi-example (`learnOperationFromExamples` when no `opIdOverride` is supplied) and `< 3`-example synthesis call `deriveResourceAndOpId`, stripping leading generic namespace prefixes (`api`, `rest`, `graphql`, `v\d+`) and deriving semantic `resource` nouns and `opId`s from the full normalized static path segments (including verb-prefixed slugs like `generate-email` → `generate_email` and trailing `-list`/`-search` slugs like `message-list` → `list_messages`).
 
 3. **Lazy Browser Capture (`src/learn/browser-capture.ts`):**
    - Validates target URL protocol and SSRF policy (blocking loopback/private/link-local/metadata IPs unless `allowLocal: true` is explicitly passed) **before** launching a browser.

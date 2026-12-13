@@ -13,6 +13,7 @@ import {
 	computeContentHash,
 	dedupeOpId,
 	defaultAnnotations,
+	normalizeOpId,
 	normalizeResource,
 	slugifySpecId,
 } from "../ingest/index.js";
@@ -31,7 +32,10 @@ export interface LearnOptions {
 }
 
 function inferPrimitiveSchema(values: string[]): JsonSchemaObject {
-	if (values.length > 0 && values.every((v) => /^-?\d+$/.test(v))) {
+	if (
+		values.length > 0 &&
+		values.every((v) => /^-?\d+$/.test(v) && Number.isSafeInteger(Number(v)))
+	) {
 		return { type: "integer" };
 	}
 	if (values.length > 0 && values.every((v) => /^-?\d+(?:\.\d+)?$/.test(v))) {
@@ -195,7 +199,7 @@ export function learnOperationFromExamples(
 	for (let i = 0; i < segCount; i++) {
 		const values = segmentMatrix.map((segs) => segs[i] ?? "");
 		const unique = new Set(values);
-		if (unique.size === 1) {
+		if (unique.size === 1 && !isIdLikeSegment(values[0] ?? "")) {
 			templateParts.push(values[0] ?? "");
 		} else {
 			const paramName = `param${paramIdx++}`;
@@ -282,21 +286,10 @@ export function learnOperationFromExamples(
 		});
 	}
 
-	const staticSegments = templateParts.filter(
-		(s) => !s.startsWith("{") && !/^v\d+$/i.test(s),
-	);
-	const resource = normalizeResource(staticSegments[0] ?? "item");
-	const action =
-		method === "GET"
-			? pathTemplate.includes("{")
-				? "get"
-				: "list"
-			: method === "POST"
-				? "create"
-				: method === "DELETE"
-					? "delete"
-					: "update";
-	const opId = opIdOverride ?? `${action}_${resource}`;
+	const derived = deriveResourceAndOpId(method, templateParts);
+	const resource = derived.resource;
+	const action = derived.action;
+	const opId = opIdOverride ?? derived.opId;
 	const extraction = inferExtraction(first.responseBody);
 
 	const opExamples: OperationExample[] = examples.slice(0, 3).map((ex) => {
@@ -345,18 +338,163 @@ export function learnOperationFromExamples(
 	};
 }
 
+const GENERIC_PATH_PREFIXES = new Set(["api", "rest", "graphql"]);
+
+const ACTION_VERBS = new Set([
+	"generate",
+	"create",
+	"list",
+	"get",
+	"fetch",
+	"read",
+	"update",
+	"delete",
+	"remove",
+	"search",
+	"find",
+	"send",
+	"verify",
+	"refresh",
+]);
+
+function isIdLikeSegment(seg: string): boolean {
+	if (/^\d+$/.test(seg)) {
+		return true;
+	}
+	if (
+		/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(seg)
+	) {
+		return true;
+	}
+	if (/^[0-9a-f]{8,}$/i.test(seg) && (seg.length >= 16 || /\d/.test(seg))) {
+		return true;
+	}
+	if (
+		seg.length >= 16 &&
+		/^[A-Za-z0-9_-]+$/.test(seg) &&
+		!/^[a-z0-9]+(?:-[a-z0-9]+)+$/.test(seg) &&
+		((/[A-Z]/.test(seg) && /[a-z]/.test(seg) && /\d/.test(seg)) ||
+			(seg.match(/\d/g)?.length ?? 0) >= 3)
+	) {
+		return true;
+	}
+	return false;
+}
+
 function structuralPathKey(rawUrl: string): string {
 	const u = new URL(rawUrl);
 	const parts = u.pathname
 		.split("/")
 		.filter(Boolean)
-		.map((seg) => {
-			if (/^\d+$/.test(seg) || /^[0-9a-f-]{8,}$/i.test(seg)) {
-				return "{id}";
-			}
-			return seg;
-		});
+		.map((seg) => (isIdLikeSegment(seg) ? "{id}" : seg));
 	return `/${parts.join("/")}`;
+}
+
+function parameterizeSinglePath(pathname: string): {
+	pathTemplate: string;
+	templateParts: string[];
+	pathParams: ParamSpec[];
+	capturedArgs: Record<string, string | number>;
+} {
+	const rawParts = pathname.split("/").filter(Boolean);
+	const templateParts: string[] = [];
+	const pathParams: ParamSpec[] = [];
+	const capturedArgs: Record<string, string | number> = {};
+	let idIdx = 1;
+
+	for (const seg of rawParts) {
+		if (isIdLikeSegment(seg)) {
+			const paramName = idIdx === 1 ? "id" : `id${idIdx}`;
+			idIdx += 1;
+			const isSafeInt = /^\d+$/.test(seg) && Number.isSafeInteger(Number(seg));
+			templateParts.push(`{${paramName}}`);
+			pathParams.push({
+				name: paramName,
+				location: "path",
+				required: true,
+				description: `Path parameter ${paramName}`,
+				schema: { type: isSafeInt ? "integer" : "string" },
+			});
+			capturedArgs[paramName] = isSafeInt ? Number(seg) : seg;
+		} else {
+			templateParts.push(seg);
+		}
+	}
+
+	return {
+		pathTemplate:
+			templateParts.length > 0 ? `/${templateParts.join("/")}` : "/",
+		templateParts,
+		pathParams,
+		capturedArgs,
+	};
+}
+
+function deriveResourceAndOpId(
+	method: OperationSpec["method"],
+	templateParts: string[],
+): { resource: string; action: string; opId: string } {
+	const hasPathParam = templateParts.some(
+		(s) => s.startsWith("{") && s.endsWith("}"),
+	);
+	const staticParts = templateParts.filter((s) => !s.startsWith("{"));
+	let start = 0;
+	while (start < staticParts.length) {
+		const seg = (staticParts[start] ?? "").toLowerCase();
+		if (GENERIC_PATH_PREFIXES.has(seg) || /^v\d+$/.test(seg)) {
+			start += 1;
+		} else {
+			break;
+		}
+	}
+	const semantic = staticParts.slice(start);
+	const normalizedSegments = semantic.length > 0 ? semantic : ["item"];
+	const lastRaw = normalizedSegments[normalizedSegments.length - 1] ?? "item";
+	const lastTokens = lastRaw
+		.split(/[-_]+/)
+		.map((t) => t.toLowerCase())
+		.filter(Boolean);
+
+	const defaultAction =
+		method === "GET"
+			? hasPathParam
+				? "get"
+				: "list"
+			: method === "POST"
+				? "create"
+				: method === "DELETE"
+					? "delete"
+					: "update";
+
+	if (normalizedSegments.length === 1 && lastTokens.length >= 2) {
+		const firstTok = lastTokens[0] ?? "";
+		const lastTok = lastTokens[lastTokens.length - 1] ?? "";
+		if (ACTION_VERBS.has(firstTok)) {
+			const rest = lastTokens.slice(1);
+			const resource = normalizeResource(rest.join("_"));
+			return {
+				resource,
+				action: firstTok,
+				opId: normalizeOpId(`${firstTok}_${rest.join("_")}`),
+			};
+		}
+		if (!hasPathParam && (lastTok === "list" || lastTok === "search")) {
+			const subject = lastTokens.slice(0, -1).join("_");
+			const resource = normalizeResource(subject);
+			const noun =
+				lastTok === "list" && !subject.endsWith("s") ? `${subject}s` : subject;
+			return {
+				resource,
+				action: lastTok,
+				opId: normalizeOpId(`${lastTok}_${noun}`),
+			};
+		}
+	}
+
+	const normalizedNouns = normalizedSegments.map((s) => normalizeResource(s));
+	const resource = normalizedNouns[normalizedNouns.length - 1] ?? "item";
+	const opId = normalizeOpId(`${defaultAction}_${normalizedNouns.join("_")}`);
+	return { resource, action: defaultAction, opId };
 }
 
 /** Clusters exchanges by (method, structuralPathKey) and builds OperationSpecs. */
@@ -392,27 +530,25 @@ export function clusterExchangesToOperations(
 		if (candidates[0]) {
 			const first = candidates[0];
 			const u = new URL(first.url);
-			const pathTemplate = u.pathname || "/";
-			const parts = pathTemplate
-				.split("/")
-				.filter((s) => s && !/^v\d+$/i.test(s));
-			const resource = normalizeResource(parts[0] ?? "item");
-			const opId = dedupeOpId(
-				`${first.method.toLowerCase()}_${resource}`,
-				usedOpIds,
-			);
+			const { pathTemplate, templateParts, pathParams, capturedArgs } =
+				parameterizeSinglePath(u.pathname || "/");
+			const derived = deriveResourceAndOpId(first.method, templateParts);
+			const opId = dedupeOpId(derived.opId, usedOpIds);
 			const extraction = inferExtraction(first.responseBody);
-			const params: ParamSpec[] = Object.keys(first.queryParams).map((q) => ({
-				name: q,
-				location: "query",
-				required: false,
-				description: `Query parameter ${q}`,
-				schema: { type: "string" },
-			}));
+			const queryParams: ParamSpec[] = Object.keys(first.queryParams).map(
+				(q) => ({
+					name: q,
+					location: "query",
+					required: false,
+					description: `Query parameter ${q}`,
+					schema: { type: "string" },
+				}),
+			);
+			const params: ParamSpec[] = [...pathParams, ...queryParams];
 			operations.push({
 				opId,
-				resource,
-				action: first.method === "GET" ? "get" : first.method.toLowerCase(),
+				resource: derived.resource,
+				action: derived.action,
 				summary: `${first.method} ${pathTemplate}`.slice(0, 80),
 				description: buildDescription(
 					undefined,
@@ -433,7 +569,7 @@ export function clusterExchangesToOperations(
 				annotations: defaultAnnotations(first.method, opId),
 				examples: [
 					{
-						args: { ...first.queryParams },
+						args: { ...capturedArgs, ...first.queryParams },
 						expectedStatus: first.responseStatus,
 						expectedShapeHash: first.expectedShapeHash,
 					},

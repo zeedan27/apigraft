@@ -153,6 +153,8 @@ describe("Slice 4: Web Traffic Learning & HAR/Browser Capture", () => {
 
 		const learned = learnOperationFromExamples([ex1, ex2, verifyOk]);
 		expect(learned.pathTemplate).toBe("/api/v1/items/{param1}");
+		expect(learned.resource).toBe("item");
+		expect(learned.opId).toBe("get_item");
 		expect(learned.extraction.rootPointer).toBe("/data/items");
 		expect(learned.extraction.compactFields).toEqual(["id", "name", "score"]);
 		expect(learned.params).toEqual(
@@ -554,5 +556,241 @@ describe("Slice 4: Web Traffic Learning & HAR/Browser Capture", () => {
 		});
 		expect(cdpSpec.source.kind).toBe("web-learn");
 		expect(cdpSpec.operations).toHaveLength(1);
+	});
+
+	it("parameterizes single-sample ID-like path segments and derives semantic opIds from full normalized paths", () => {
+		const singleHar = JSON.stringify({
+			log: {
+				version: "1.2",
+				entries: [
+					{
+						request: {
+							method: "POST",
+							url: "https://mail.example.com/api/generate-email",
+							headers: [],
+						},
+						response: {
+							status: 200,
+							headers: [{ name: "content-type", value: "application/json" }],
+							content: {
+								text: '{"email":"alice@example.com"}',
+								mimeType: "application/json",
+							},
+						},
+					},
+					{
+						request: {
+							method: "POST",
+							url: "https://mail.example.com/api/message-list",
+							headers: [],
+						},
+						response: {
+							status: 200,
+							headers: [{ name: "content-type", value: "application/json" }],
+							content: {
+								text: '{"messages":[{"id":"1"}]}',
+								mimeType: "application/json",
+							},
+						},
+					},
+					{
+						request: {
+							method: "GET",
+							url: "https://mail.example.com/api/message/MTkwZjM4YzItM2E0",
+							headers: [],
+						},
+						response: {
+							status: 200,
+							headers: [{ name: "content-type", value: "application/json" }],
+							content: {
+								text: '{"id":"MTkwZjM4YzItM2E0","subject":"Hello"}',
+								mimeType: "application/json",
+							},
+						},
+					},
+				],
+			},
+		});
+
+		const spec = learnFromHar(singleHar, { specId: "mail-single" });
+		expect(spec.operations).toHaveLength(3);
+
+		const genOp = spec.operations.find(
+			(o) => o.pathTemplate === "/api/generate-email",
+		);
+		expect(genOp).toMatchObject({
+			pathTemplate: "/api/generate-email",
+			params: [],
+			opId: "generate_email",
+			resource: "email",
+		});
+
+		const listOp = spec.operations.find(
+			(o) => o.pathTemplate === "/api/message-list",
+		);
+		expect(listOp).toMatchObject({
+			pathTemplate: "/api/message-list",
+			params: [],
+			opId: "list_messages",
+			resource: "message",
+		});
+
+		const getOp = spec.operations.find(
+			(o) => o.pathTemplate === "/api/message/{id}",
+		);
+		expect(getOp).toMatchObject({
+			pathTemplate: "/api/message/{id}",
+			opId: "get_message",
+			resource: "message",
+			params: [
+				expect.objectContaining({
+					name: "id",
+					location: "path",
+					required: true,
+					schema: { type: "string" },
+				}),
+			],
+		});
+		expect(getOp?.examples[0]?.args).toEqual({ id: "MTkwZjM4YzItM2E0" });
+
+		// Edge cases: UUID, 24-char ObjectId, multi-integer path, and lowercase kebab-case slug preservation
+		const edgeOps = clusterExchangesToOperations([
+			makeExchange(
+				"https://api.example.com/api/items/550e8400-e29b-41d4-a716-446655440000",
+				{ ok: true },
+			),
+			makeExchange(
+				"https://api.example.com/api/docs/507f1f77bcf86cd799439011",
+				{ ok: true },
+			),
+			makeExchange("https://api.example.com/api/users/42/posts/99", {
+				ok: true,
+			}),
+			makeExchange("https://api.example.com/api/user-profile-settings", {
+				ok: true,
+			}),
+		]);
+
+		const uuidOp = edgeOps.find((o) => o.pathTemplate === "/api/items/{id}");
+		expect(uuidOp).toMatchObject({
+			opId: "get_item",
+			resource: "item",
+			params: [
+				expect.objectContaining({
+					name: "id",
+					location: "path",
+					required: true,
+					schema: { type: "string" },
+				}),
+			],
+		});
+
+		const objectIdOp = edgeOps.find((o) => o.pathTemplate === "/api/docs/{id}");
+		expect(objectIdOp).toMatchObject({
+			opId: "get_doc",
+			resource: "doc",
+			params: [
+				expect.objectContaining({
+					name: "id",
+					location: "path",
+					required: true,
+					schema: { type: "string" },
+				}),
+			],
+		});
+
+		const multiIntOp = edgeOps.find(
+			(o) => o.pathTemplate === "/api/users/{id}/posts/{id2}",
+		);
+		expect(multiIntOp).toMatchObject({
+			opId: "get_user_post",
+			params: [
+				expect.objectContaining({
+					name: "id",
+					location: "path",
+					required: true,
+					schema: { type: "integer" },
+				}),
+				expect.objectContaining({
+					name: "id2",
+					location: "path",
+					required: true,
+					schema: { type: "integer" },
+				}),
+			],
+		});
+
+		const slugOp = edgeOps.find(
+			(o) => o.pathTemplate === "/api/user-profile-settings",
+		);
+		expect(slugOp).toBeDefined();
+		expect(slugOp?.params).toEqual([]);
+
+		// Regression tests for review findings #1–#6:
+		// 1. Dotted single-segment path & deep >64-char path produce schema-valid opIds
+		const dottedAndDeep = clusterExchangesToOperations([
+			makeExchange("https://api.example.com/api/get-items.json", { ok: true }),
+			makeExchange(
+				"https://api.example.com/api/organization/department/workspace/environment/deployment/configuration",
+				{ ok: true },
+			),
+		]);
+		for (const op of dottedAndDeep) {
+			expect(op.opId).toMatch(/^[a-zA-Z][a-zA-Z0-9_]{1,63}$/);
+		}
+		const learnedDotted = learnOperationFromExamples([
+			makeExchange("https://api.example.com/api/get-items.json", { ok: true }),
+			makeExchange("https://api.example.com/api/get-items.json", { ok: true }),
+			makeExchange("https://api.example.com/api/get-items.json", { ok: true }),
+		]);
+		expect(learnedDotted.opId).toMatch(/^[a-zA-Z][a-zA-Z0-9_]{1,63}$/);
+
+		// 2. Unsafe integer (> Number.MAX_SAFE_INTEGER) stays string and unrounded
+		const snowflakeOps = clusterExchangesToOperations([
+			makeExchange("https://api.example.com/api/tweets/1234567890123456789", {
+				ok: true,
+			}),
+		]);
+		expect(snowflakeOps[0]).toMatchObject({
+			pathTemplate: "/api/tweets/{id}",
+			params: [
+				expect.objectContaining({
+					name: "id",
+					location: "path",
+					required: true,
+					schema: { type: "string" },
+				}),
+			],
+		});
+		expect(snowflakeOps[0]?.examples[0]?.args).toEqual({
+			id: "1234567890123456789",
+		});
+
+		// 3. Trailing/interior version segment is preserved in opId
+		const versionedOps = clusterExchangesToOperations([
+			makeExchange("https://api.example.com/api/schema/v2", { ok: true }),
+		]);
+		expect(versionedOps[0]?.opId).toBe("list_schema_v2");
+
+		// 4. Repeated identical IDs across >= 3 exchanges still parameterize
+		const repeatedIdOps = clusterExchangesToOperations([
+			makeExchange("https://api.example.com/api/users/42", { id: 42 }),
+			makeExchange("https://api.example.com/api/users/42", { id: 42 }),
+			makeExchange("https://api.example.com/api/users/42", { id: 42 }),
+		]);
+		expect(repeatedIdOps[0]).toMatchObject({
+			pathTemplate: "/api/users/{param1}",
+			opId: "get_user",
+			resource: "user",
+		});
+
+		// 5. Lowercase digit-bearing kebab-case slug stays static
+		const digitSlugOps = clusterExchangesToOperations([
+			makeExchange("https://api.example.com/api/migrate-v1-to-v2-3", {
+				ok: true,
+			}),
+		]);
+		expect(digitSlugOps[0]?.pathTemplate).toBe("/api/migrate-v1-to-v2-3");
+		expect(digitSlugOps[0]?.params).toEqual([]);
 	});
 });
