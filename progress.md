@@ -110,3 +110,25 @@
     4. `src/compile/sdk-py.ts` & `src/compile/mcp-py.ts`: return `(found, data)` tuple from `_extract_html_block` so literal JSON `null` is distinct from missing block.
     5. `src/compile/sdk-ts.ts`: collapse newlines in `OperationSpec.warnings` inside `generateSkillMd` to prevent Markdown heading injection.
 - **Status:** `Slice 3 Complete — Ready for Slice 4`
+
+---
+
+## Cycle 3 — Phase 3, Slice 4: Local BM25 Ranked Operation Search (`apigraft mcp` & `compile --mode meta`)
+
+- **Timestamp:** 2026-12-14
+- **Scope (`5` code files, `2` SOPs, `4` test files):**
+  - `src/runtime/bm25.ts` (new), `src/server/mcp-server.ts`, `src/compile/mcp-ts.ts`, `src/compile/mcp-py.ts`, `src/cli-commands.ts`
+  - `architecture/server-and-cli.md`, `architecture/compile-and-install.md`
+  - `tests/runtime.test.ts`, `tests/server-cli.test.ts`, `tests/compile-install.test.ts`, `tests/polish-phase4.test.ts`
+- **TDD Red → Green Proof:**
+  - Red run (`pnpm vitest run tests/runtime.test.ts tests/server-cli.test.ts tests/compile-install.test.ts tests/polish-phase4.test.ts`): `4 failed` — missing `src/runtime/bm25.ts`, 50-op `mcp-ts` scored `71 < 95`, unknown `--mode` option, missing `manage_specs(action="search")`.
+  - Green run (`pnpm run check`): exit `0` — `biome check .` (`82` files, `0` warnings, `0` errors), `tsc --noEmit` (`0` errors), `vitest run` (`11/11` files, `83/83` tests passed, including `BUILTIN_MCP_TOOLS` `100/100` `A+` self-grade and 50-op meta-MCP `A+` `>= 95` on both `mcp-ts` and `mcp-py`), `tsup` ESM + DTS build clean.
+- **Guard the Bar & Adversarial Review (fresh read-only subagent):**
+  - Guard the Bar: `0` loosenings (protected configs untouched, zero skipped/weakened tests, zero suppressions, zero `TODO`/stubs).
+  - Review findings addressed in-slice:
+    1. `src/compile/mcp-ts.ts`: added explicit `MetaParamDescriptor` / `MetaOperationDescriptor` typing on `OPS` so specs with `params: []` do not infer `never[]`.
+    2. `src/server/mcp-server.ts`: rejected non-number `limit` (`true`, `"5"`, etc.) with `VALIDATION_ERROR` instead of coercing via `Number()`.
+    3. `src/compile/mcp-ts.ts` & `src/compile/mcp-py.ts`: rejected invalid `limit` (incl. Python `bool`) with `VALIDATION_ERROR` instead of silently defaulting to `10`; rejected non-string `argsJson` in `mcp-ts` and caught `json.JSONDecodeError` in `mcp-py`.
+    4. `src/runtime/bm25.ts` & `src/compile/mcp-ts.ts`: switched tie-breaking from `localeCompare` to code-point `<`/`>` comparison for cross-locale determinism.
+    5. `tests/server-cli.test.ts`: added scoped `manage_specs(action="search", specId=...)` and `limit: true` rejection assertions.
+- **Status:** `Batch 2 Complete (Slices 3–4) — Stopped at Slice-Batch Checkpoint (Next: Slice 5)`

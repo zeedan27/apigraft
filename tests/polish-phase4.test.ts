@@ -75,6 +75,16 @@ describe("Phase 4 Polish: CLI Ergonomics, SKILL.md & MCP Self-Grade", () => {
 			["mcp", "--transport", "ws"],
 			["learn", "/nonexistent-phase4-capture.har"],
 			["compile", "missing", "--target", "rust", "--out", "./tmp-out"],
+			[
+				"compile",
+				"missing",
+				"--target",
+				"mcp-ts",
+				"--mode",
+				"bogus",
+				"--out",
+				"./tmp-out",
+			],
 		];
 
 		for (const args of cases) {

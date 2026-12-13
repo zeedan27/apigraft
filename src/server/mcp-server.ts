@@ -8,6 +8,7 @@ import {
 import { compileSpec } from "../compile/install.js";
 import {
 	ApigraftError,
+	CompileModeSchema,
 	CompileTargetSchema,
 	type EvalCase,
 	EvalCaseSchema,
@@ -16,6 +17,7 @@ import { diffSpecs } from "../diff/index.js";
 import { runEval } from "../eval/index.js";
 import { gradeTools, type McpToolDefinition } from "../grade/rules.js";
 import { loadToolsFromTarget } from "../grade/target.js";
+import { searchOperationsBm25 } from "../runtime/bm25.js";
 import { createRuntimeContext, executeCall } from "../runtime/executor.js";
 import { healOperation } from "../runtime/healer.js";
 import { InboundRateLimiter } from "../runtime/rate-limit.js";
@@ -31,18 +33,26 @@ export const BUILTIN_MCP_TOOLS: McpToolDefinition[] = [
 	{
 		name: "manage_specs",
 		description:
-			"List, inspect, diff, or self-heal saved GraftSpec definitions in the local spec store.",
+			"List, search, inspect, diff, or self-heal saved GraftSpec definitions in the local spec store.",
 		inputSchema: {
 			type: "object",
 			properties: {
 				action: {
 					type: "string",
 					description: "Spec management action to execute.",
-					enum: ["list", "get", "diff", "heal"],
+					enum: ["list", "search", "get", "diff", "heal"],
 				},
 				specId: {
 					type: "string",
 					description: "Target GraftSpec slug identifier.",
+				},
+				query: {
+					type: "string",
+					description: "BM25 keyword query for the search action.",
+				},
+				limit: {
+					type: "integer",
+					description: "Maximum number of search matches to return.",
 				},
 				opId: {
 					type: "string",
@@ -189,6 +199,11 @@ export const BUILTIN_MCP_TOOLS: McpToolDefinition[] = [
 					description: "MCP server transport mode.",
 					enum: ["stdio", "http"],
 				},
+				mode: {
+					type: "string",
+					description: "MCP tool layout mode for compilation.",
+					enum: ["static", "meta"],
+				},
 			},
 			required: ["specId", "target", "outputDir"],
 		},
@@ -292,7 +307,24 @@ async function dispatchBuiltinTool(
 					],
 				};
 			}
-			const specId = String(args.specId ?? "");
+			const specId = typeof args.specId === "string" ? args.specId.trim() : "";
+			if (action === "search") {
+				const query = typeof args.query === "string" ? args.query : "";
+				if (args.limit !== undefined && typeof args.limit !== "number") {
+					throw new ApigraftError(
+						"VALIDATION_ERROR",
+						`Invalid BM25 search limit '${String(args.limit)}'.`,
+						false,
+						"Pass a positive integer (>= 1) for limit.",
+					);
+				}
+				const limit = args.limit === undefined ? 10 : args.limit;
+				const specs = specId
+					? [ctx.store.load(specId)]
+					: ctx.store.list().map((id) => ctx.store.load(id));
+				const report = searchOperationsBm25(specs, query, limit);
+				return { content: [{ type: "text", text: JSON.stringify(report) }] };
+			}
 			if (!specId) {
 				throw new ApigraftError(
 					"VALIDATION_ERROR",
@@ -351,7 +383,7 @@ async function dispatchBuiltinTool(
 				"VALIDATION_ERROR",
 				`Unsupported manage_specs action '${action}'.`,
 				false,
-				"Use one of: list, get, diff, heal.",
+				"Use one of: list, search, get, diff, heal.",
 			);
 		}
 
@@ -425,9 +457,23 @@ async function dispatchBuiltinTool(
 				args.transport === "http" || args.transport === "stdio"
 					? args.transport
 					: undefined;
+			let mode: "static" | "meta" | undefined;
+			if (args.mode !== undefined) {
+				const modeCheck = CompileModeSchema.safeParse(args.mode);
+				if (!modeCheck.success) {
+					throw new ApigraftError(
+						"VALIDATION_ERROR",
+						`Invalid compile mode '${String(args.mode)}'.`,
+						false,
+						"Use one of: static, meta.",
+					);
+				}
+				mode = modeCheck.data;
+			}
 			const manifest = compileSpec(spec, targetCheck.data, {
 				outputDir,
 				transport,
+				mode,
 			});
 			return { content: [{ type: "text", text: JSON.stringify(manifest) }] };
 		}

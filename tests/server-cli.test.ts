@@ -12,6 +12,7 @@ import { startHttpServer } from "../src/server/http-server.js";
 import {
 	BUILTIN_MCP_TOOLS,
 	createBuiltinMcpServer,
+	startBuiltinMcpHttp,
 } from "../src/server/mcp-server.js";
 import { SpecStore } from "../src/storage/spec-store.js";
 
@@ -450,5 +451,198 @@ describe("Slice 9: Built-in MCP Server, Loopback REST/OpenAPI Server & Full CLI"
 		});
 		expect(code).toBe(0);
 		expect(out.trim()).toBe("0.1.0");
+	});
+
+	it("serves manage_specs(action=search) over HTTP JSON-RPC and supports compile --mode meta CLI flag", async () => {
+		const workDir = makeTempDir("apigraft-s4-cli-");
+		const stateRoot = join(workDir, "state");
+		const store = new SpecStore(stateRoot);
+		const now = "2026-12-14T00:00:00.000Z";
+		store.save({
+			schemaVersion: "1.0.0",
+			specId: "search-api",
+			name: "search-api",
+			title: "Search API",
+			description: "Billing and inventory operations.",
+			version: "1.0.0",
+			revision: 1,
+			createdAt: now,
+			updatedAt: now,
+			source: {
+				kind: "openapi",
+				locator: "https://api.example.com/openapi.json",
+				contentHash: "sha256:0123456789abcdef0123456789abcdef",
+			},
+			baseUrl: "https://api.example.com",
+			auth: { kind: "none", authRef: null },
+			operations: [
+				{
+					opId: "refundPayment",
+					resource: "payment",
+					action: "refund",
+					summary: "Refund payment",
+					description: "Issue a full or partial refund for a settled payment.",
+					method: "POST",
+					pathTemplate: "/payments/{id}/refund",
+					params: [],
+					extraction: { rootPointer: "", compactFields: ["id"] },
+					annotations: {
+						readOnlyHint: false,
+						destructiveHint: false,
+						idempotentHint: false,
+						openWorldHint: true,
+					},
+					examples: [],
+				},
+			],
+			toolGroups: [],
+		});
+
+		const srv = await startBuiltinMcpHttp({ stateRoot });
+		try {
+			const callSearch = async (query: string) => {
+				const res = await fetch(`${srv.url}/mcp`, {
+					method: "POST",
+					headers: { "content-type": "application/json" },
+					body: JSON.stringify({
+						jsonrpc: "2.0",
+						id: 1,
+						method: "tools/call",
+						params: {
+							name: "manage_specs",
+							arguments: { action: "search", query, limit: 5 },
+						},
+					}),
+				});
+				const rpc = (await res.json()) as {
+					result: { isError?: boolean; content: Array<{ text: string }> };
+				};
+				return JSON.parse(rpc.result.content[0]?.text ?? "{}") as {
+					matches: Array<{ opId: string; score: number }>;
+					emptyReason?: string;
+				};
+			};
+
+			const hit = await callSearch("refund payment");
+			expect(hit.matches[0]?.opId).toBe("refundPayment");
+			expect(hit.matches[0]?.score).toBeGreaterThan(0);
+
+			const miss = await callSearch("nonexistentxyz");
+			expect(miss.matches).toEqual([]);
+			expect(miss.emptyReason).toBeTruthy();
+
+			const scopedRes = await fetch(`${srv.url}/mcp`, {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({
+					jsonrpc: "2.0",
+					id: 2,
+					method: "tools/call",
+					params: {
+						name: "manage_specs",
+						arguments: {
+							action: "search",
+							specId: "search-api",
+							query: "refund",
+						},
+					},
+				}),
+			});
+			const scopedRpc = (await scopedRes.json()) as {
+				result: { content: Array<{ text: string }> };
+			};
+			const scopedBody = JSON.parse(
+				scopedRpc.result.content[0]?.text ?? "{}",
+			) as {
+				matches: Array<{ opId: string }>;
+			};
+			expect(scopedBody.matches[0]?.opId).toBe("refundPayment");
+
+			const badLimitRes = await fetch(`${srv.url}/mcp`, {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({
+					jsonrpc: "2.0",
+					id: 3,
+					method: "tools/call",
+					params: {
+						name: "manage_specs",
+						arguments: { action: "search", query: "refund", limit: true },
+					},
+				}),
+			});
+			const badLimitRpc = (await badLimitRes.json()) as {
+				result: { isError?: boolean; content: Array<{ text: string }> };
+			};
+			expect(badLimitRpc.result.isError).toBe(true);
+			expect(JSON.parse(badLimitRpc.result.content[0]?.text ?? "{}").code).toBe(
+				"VALIDATION_ERROR",
+			);
+		} finally {
+			await srv.close();
+		}
+
+		// CLI compile --mode meta rejects sdk-ts with exit code 2
+		let errSdk = "";
+		const sdkCode = await runCli(
+			[
+				"node",
+				"apigraft",
+				"compile",
+				"search-api",
+				"--target",
+				"sdk-ts",
+				"--mode",
+				"meta",
+				"--out",
+				join(workDir, "sdk-meta"),
+				"--state-root",
+				stateRoot,
+				"--json",
+			],
+			{
+				stdout: () => {},
+				stderr: (s) => {
+					errSdk += s;
+				},
+			},
+		);
+		expect(sdkCode).toBe(2);
+		expect(JSON.parse(errSdk).code).toBe("VALIDATION_ERROR");
+
+		// CLI compile --mode meta succeeds for mcp-ts with 3 tools
+		let outMcp = "";
+		const mcpCode = await runCli(
+			[
+				"node",
+				"apigraft",
+				"compile",
+				"search-api",
+				"--target",
+				"mcp-ts",
+				"--mode",
+				"meta",
+				"--out",
+				join(workDir, "mcp-meta"),
+				"--state-root",
+				stateRoot,
+				"--json",
+			],
+			{
+				stdout: (s) => {
+					outMcp += s;
+				},
+				stderr: () => {},
+			},
+		);
+		expect(mcpCode).toBe(0);
+		const manifest = JSON.parse(outMcp) as {
+			mode: string;
+			toolCount: number;
+			gradeScore: number;
+		};
+		expect(manifest.mode).toBe("meta");
+		expect(manifest.toolCount).toBe(3);
+		expect(manifest.gradeScore).toBeGreaterThanOrEqual(95);
 	});
 });

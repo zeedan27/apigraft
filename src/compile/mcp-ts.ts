@@ -81,8 +81,34 @@ const BASE_URL = (process.env.APIGRAFT_BASE_URL ?? ${JSON.stringify(spec.baseUrl
 const AUTH_TOKEN = ${envVar ? `process.env.${envVar}` : "undefined"};
 const ALLOW_WRITES = process.env.APIGRAFT_ALLOW_WRITES === "1";
 
+interface MetaParamDescriptor {
+	name: string;
+	location: "path" | "query" | "header" | "cookie";
+	required: boolean;
+	description: string;
+	schema: Record<string, unknown>;
+}
+
+interface MetaOperationDescriptor {
+	opId: string;
+	snakeName: string;
+	resource: string;
+	action: string;
+	summary: string;
+	description: string;
+	method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+	pathTemplate: string;
+	readOnlyHint: boolean;
+	params: MetaParamDescriptor[];
+	compactFields: string[];${
+		hasHtmlOps
+			? "\n\trootPointer: string;\n\thtmlSource: HtmlSourceSpec | null;"
+			: ""
+	}
+}
+
 const TOOLS = ${JSON.stringify(tools, null, 2)};
-const OPS = ${JSON.stringify(opDescriptors, null, 2)};
+const OPS: MetaOperationDescriptor[] = ${JSON.stringify(opDescriptors, null, 2)};
 const GROUPS = ${JSON.stringify(spec.toolGroups, null, 2)};
 
 function projectCompact(data: unknown, fields: string[]): unknown {
@@ -218,6 +244,387 @@ main().catch((err) => {
 `;
 }
 
+/** Builds the 3 graded meta-MCP tools (search, inspect, call) for large specs. */
+export function buildMetaMcpTools(specTitle: string): McpToolDefinition[] {
+	return [
+		{
+			name: "search_operations",
+			description: `Search ${specTitle} operations using local BM25 ranking.`,
+			inputSchema: {
+				type: "object",
+				properties: {
+					query: {
+						type: "string",
+						description: "Keyword query describing the desired operation.",
+					},
+					limit: {
+						type: "integer",
+						description: "Maximum number of matching operations to return.",
+					},
+				},
+				required: ["query"],
+			},
+			annotations: {
+				readOnlyHint: true,
+				destructiveHint: false,
+				idempotentHint: true,
+				openWorldHint: false,
+			},
+		},
+		{
+			name: "inspect_operation",
+			description: `Inspect parameter and metadata schema for a ${specTitle} operation.`,
+			inputSchema: {
+				type: "object",
+				properties: {
+					opId: {
+						type: "string",
+						description: "Operation identifier returned by search_operations.",
+					},
+				},
+				required: ["opId"],
+			},
+			annotations: {
+				readOnlyHint: true,
+				destructiveHint: false,
+				idempotentHint: true,
+				openWorldHint: false,
+			},
+		},
+		{
+			name: "call_operation",
+			description: `Execute a ${specTitle} operation by opId with JSON arguments.`,
+			inputSchema: {
+				type: "object",
+				properties: {
+					opId: {
+						type: "string",
+						description: "Operation identifier to invoke.",
+					},
+					argsJson: {
+						type: "string",
+						description: "JSON-encoded object of operation arguments.",
+					},
+					verbose: {
+						type: "boolean",
+						description: "Return full unprojected response payload.",
+					},
+				},
+				required: ["opId"],
+			},
+			annotations: {
+				readOnlyHint: false,
+				destructiveHint: false,
+				idempotentHint: false,
+				openWorldHint: true,
+			},
+		},
+	];
+}
+
+function renderMcpTsMetaServer(
+	spec: GraftSpec,
+	tools: McpToolDefinition[],
+	transport: "stdio" | "http",
+): string {
+	const envVar = authEnvVarName(spec);
+	const hasHtmlOps = spec.operations.some((op) =>
+		Boolean(op.extraction.htmlSource),
+	);
+	const opDescriptors = spec.operations.map((op) => ({
+		opId: op.opId,
+		snakeName: toSnakeCase(op.opId),
+		resource: toSnakeCase(op.resource),
+		action: op.action,
+		summary: op.summary,
+		description: op.description,
+		method: op.method,
+		pathTemplate: op.pathTemplate,
+		readOnlyHint: op.annotations.readOnlyHint,
+		params: op.params.map((p) => ({
+			name: p.name,
+			location: p.location,
+			required: p.required,
+			description: p.description,
+			schema: p.schema,
+		})),
+		compactFields: op.extraction.compactFields,
+		...(hasHtmlOps
+			? {
+					rootPointer: op.extraction.rootPointer,
+					htmlSource: op.extraction.htmlSource ?? null,
+				}
+			: {}),
+	}));
+	const htmlHelpersBlock = hasHtmlOps
+		? `\n${renderTsHtmlExtractorHelpers().join("\n")}`
+		: "";
+	const acceptHeaderExpr = hasHtmlOps
+		? 'op.htmlSource ? "text/html,application/xhtml+xml" : "application/json"'
+		: '"application/json"';
+	const parseResponseBlock = hasHtmlOps
+		? `let parsed: unknown = text;
+	if (op.htmlSource && res.ok) {
+		const extracted = extractHtmlBlock(text, op.htmlSource);
+		if (extracted === undefined) {
+			return { isError: true, content: [{ type: "text", text: JSON.stringify({ code: "SCHEMA_DRIFT", message: \`HTML block \${op.htmlSource.kind}#\${op.htmlSource.selectorIndex ?? 0} not found calling \${op.method} \${path}\` }) }] };
+		}
+		parsed = resolveJsonPointer(extracted, op.rootPointer);
+		if (parsed === undefined) {
+			return { isError: true, content: [{ type: "text", text: JSON.stringify({ code: "SCHEMA_DRIFT", message: \`Pointer "\${op.rootPointer}" not found in \${op.htmlSource.kind}#\${op.htmlSource.selectorIndex ?? 0} calling \${op.method} \${path}\` }) }] };
+		}
+	} else {
+		try { parsed = text ? JSON.parse(text) : null; } catch {}
+	}`
+		: `let parsed: unknown = text;
+	try { parsed = text ? JSON.parse(text) : null; } catch {}`;
+
+	return `// Generated by apigraft mcp-ts compiler (mode: meta, transport: ${transport}).
+import { createServer } from "node:http";
+import { Server } from "@modelcontextprotocol/sdk/server/index.js";
+import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+
+const BASE_URL = (process.env.APIGRAFT_BASE_URL ?? ${JSON.stringify(spec.baseUrl)}).replace(/\\/+$/, "");
+const AUTH_TOKEN = ${envVar ? `process.env.${envVar}` : "undefined"};
+const ALLOW_WRITES = process.env.APIGRAFT_ALLOW_WRITES === "1";
+const BM25_K1 = 1.5;
+const BM25_B = 0.75;
+
+interface MetaParamDescriptor {
+	name: string;
+	location: "path" | "query" | "header" | "cookie";
+	required: boolean;
+	description: string;
+	schema: Record<string, unknown>;
+}
+
+interface MetaOperationDescriptor {
+	opId: string;
+	snakeName: string;
+	resource: string;
+	action: string;
+	summary: string;
+	description: string;
+	method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+	pathTemplate: string;
+	readOnlyHint: boolean;
+	params: MetaParamDescriptor[];
+	compactFields: string[];${
+		hasHtmlOps
+			? "\n\trootPointer: string;\n\thtmlSource: HtmlSourceSpec | null;"
+			: ""
+	}
+}
+
+const TOOLS = ${JSON.stringify(tools, null, 2)};
+const OPS: MetaOperationDescriptor[] = ${JSON.stringify(opDescriptors, null, 2)};
+
+function projectCompact(data: unknown, fields: string[]): unknown {
+	if (!data || typeof data !== "object" || fields.length === 0) return data;
+	if (Array.isArray(data)) return data.map((item) => projectCompact(item, fields));
+	const rec = data as Record<string, unknown>;
+	const out: Record<string, unknown> = {};
+	for (const f of fields) {
+		if (Object.hasOwn(rec, f)) out[f] = rec[f];
+	}
+	return out;
+}
+${htmlHelpersBlock}
+function tokenizeBm25(text: string): string[] {
+	return text
+		.replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+		.toLowerCase()
+		.split(/[^a-z0-9]+/)
+		.filter(Boolean);
+}
+
+function searchOperations(query: string, limit = 10) {
+	const docs = OPS.map((op) => {
+		const text = [op.opId, op.resource, op.action, op.method, op.pathTemplate, op.summary, op.description, ...op.params.flatMap((p) => [p.name, p.description ?? ""])].join(" ");
+		const tokens = tokenizeBm25(text);
+		const tf = new Map<string, number>();
+		for (const t of tokens) tf.set(t, (tf.get(t) ?? 0) + 1);
+		return { op, len: tokens.length, tf };
+	});
+	const qTokens = Array.from(new Set(tokenizeBm25(query)));
+	if (qTokens.length === 0) {
+		return { query, totalIndexedOperations: docs.length, matches: [], emptyReason: "Query must contain at least one searchable keyword." };
+	}
+	const avgLen = docs.length > 0 ? docs.reduce((s, d) => s + d.len, 0) / docs.length : 0;
+	const scored = [];
+	for (const d of docs) {
+		let score = 0;
+		const norm = avgLen > 0 ? BM25_K1 * (1 - BM25_B + BM25_B * (d.len / avgLen)) : 0;
+		for (const term of qTokens) {
+			const f = d.tf.get(term) ?? 0;
+			if (f === 0) continue;
+			const df = docs.filter((x) => x.tf.has(term)).length;
+			const idf = Math.log(1 + (docs.length - df + 0.5) / (df + 0.5));
+			const denom = f + norm;
+			if (denom > 0) score += idf * ((f * (BM25_K1 + 1)) / denom);
+		}
+		const rounded = Math.round(score * 1_000_000) / 1_000_000;
+		if (rounded > 0) {
+			scored.push({ opId: d.op.opId, resource: d.op.resource, action: d.op.action, method: d.op.method, pathTemplate: d.op.pathTemplate, summary: d.op.summary, readOnlyHint: d.op.readOnlyHint, score: rounded });
+		}
+	}
+	scored.sort((a, b) => (b.score !== a.score ? b.score - a.score : a.opId === b.opId ? 0 : a.opId < b.opId ? -1 : 1));
+	const matches = scored.slice(0, limit);
+	return matches.length === 0
+		? { query, totalIndexedOperations: docs.length, matches, emptyReason: \`No indexed operations matched query "\${query.trim()}".\` }
+		: { query, totalIndexedOperations: docs.length, matches };
+}
+
+async function handleMetaToolCall(toolName: string, args: Record<string, unknown>) {
+	if (toolName === "search_operations") {
+		if (args.limit !== undefined && (typeof args.limit !== "number" || !Number.isInteger(args.limit) || args.limit < 1)) {
+			return { isError: true, content: [{ type: "text", text: JSON.stringify({ code: "VALIDATION_ERROR", message: "limit must be a positive integer (>= 1)." }) }] };
+		}
+		const report = searchOperations(typeof args.query === "string" ? args.query : "", args.limit === undefined ? 10 : args.limit);
+		return { content: [{ type: "text", text: JSON.stringify(report) }] };
+	}
+	if (toolName === "inspect_operation") {
+		const opId = String(args.opId ?? "");
+		const op = OPS.find((o) => o.opId === opId || o.snakeName === opId);
+		if (!op) {
+			return { isError: true, content: [{ type: "text", text: JSON.stringify({ code: "OP_NOT_FOUND", message: \`Unknown operation: \${opId}\` }) }] };
+		}
+		return { content: [{ type: "text", text: JSON.stringify(op) }] };
+	}
+	if (toolName === "call_operation") {
+		const opId = String(args.opId ?? "");
+		const op = OPS.find((o) => o.opId === opId || o.snakeName === opId);
+		if (!op) {
+			return { isError: true, content: [{ type: "text", text: JSON.stringify({ code: "OP_NOT_FOUND", message: \`Unknown operation: \${opId}\` }) }] };
+		}
+		if (!op.readOnlyHint && !ALLOW_WRITES) {
+			return { isError: true, content: [{ type: "text", text: JSON.stringify({ code: "WRITE_NOT_ALLOWED", message: "Set APIGRAFT_ALLOW_WRITES=1 to execute mutating operations." }) }] };
+		}
+		let callArgs: Record<string, unknown> = {};
+		if (args.argsJson !== undefined && args.argsJson !== null) {
+			if (typeof args.argsJson !== "string") {
+				return { isError: true, content: [{ type: "text", text: JSON.stringify({ code: "VALIDATION_ERROR", message: "argsJson must be a JSON string." }) }] };
+			}
+			if (args.argsJson.trim()) {
+				try {
+					const parsedArgs = JSON.parse(args.argsJson);
+					if (!parsedArgs || typeof parsedArgs !== "object" || Array.isArray(parsedArgs)) {
+						return { isError: true, content: [{ type: "text", text: JSON.stringify({ code: "VALIDATION_ERROR", message: "argsJson must decode to a JSON object." }) }] };
+					}
+					callArgs = parsedArgs as Record<string, unknown>;
+				} catch {
+					return { isError: true, content: [{ type: "text", text: JSON.stringify({ code: "VALIDATION_ERROR", message: "Invalid JSON in argsJson." }) }] };
+				}
+			}
+		}
+		let path = op.pathTemplate;
+		const url = new URL(BASE_URL + path);
+		const headers: Record<string, string> = { accept: ${acceptHeaderExpr} };
+		const cookies: string[] = [];
+		if (AUTH_TOKEN) {
+			${
+				spec.auth.kind === "bearer"
+					? `headers[${JSON.stringify(spec.auth.headerName ?? "Authorization")}] = AUTH_TOKEN.startsWith("Bearer ") ? AUTH_TOKEN : \`Bearer \${AUTH_TOKEN}\`;`
+					: spec.auth.kind === "cookie-vault"
+						? "cookies.push(AUTH_TOKEN);"
+						: `headers[${JSON.stringify(spec.auth.headerName ?? "X-API-Key")}] = AUTH_TOKEN;`
+			}
+		}
+		for (const p of op.params) {
+			const val = callArgs[p.name];
+			if (val === undefined || val === null) continue;
+			if (p.location === "path") path = path.replace(\`{\${p.name}}\`, encodeURIComponent(String(val)));
+			else if (p.location === "query") url.searchParams.set(p.name, String(val));
+			else if (p.location === "header") headers[p.name] = String(val);
+			else if (p.location === "cookie") cookies.push(\`\${encodeURIComponent(p.name)}=\${encodeURIComponent(String(val))}\`);
+		}
+		if (cookies.length > 0) headers["Cookie"] = cookies.join("; ");
+		const basePath = new URL(BASE_URL).pathname.replace(/\\/+$/, "");
+		url.pathname = \`\${basePath}\${path}\`;
+		let body: string | undefined;
+		if (op.method !== "GET" && callArgs.body !== undefined) {
+			headers["content-type"] = "application/json";
+			body = typeof callArgs.body === "string" ? callArgs.body : JSON.stringify(callArgs.body);
+		}
+		const res = await fetch(url.toString(), { method: op.method, headers, body });
+		const text = await res.text();
+		${parseResponseBlock}
+		const verbose = args.verbose === true;
+		const output = !verbose && op.compactFields.length > 0 ? projectCompact(parsed, op.compactFields) : parsed;
+		return { isError: !res.ok, content: [{ type: "text", text: JSON.stringify(output) }] };
+	}
+	return { isError: true, content: [{ type: "text", text: JSON.stringify({ code: "OP_NOT_FOUND", message: \`Unknown meta tool: \${toolName}\` }) }] };
+}
+
+export function createMcpServer(): Server {
+	const server = new Server(
+		{ name: ${JSON.stringify(spec.specId)}, version: ${JSON.stringify(spec.version)} },
+		{ capabilities: { tools: {} } },
+	);
+	server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: TOOLS }));
+	server.setRequestHandler(CallToolRequestSchema, async (req) => {
+		const args = (req.params.arguments ?? {}) as Record<string, unknown>;
+		return handleMetaToolCall(req.params.name, args);
+	});
+	return server;
+}
+
+async function main() {
+	if (${JSON.stringify(transport)} === "http") {
+		const port = Number(process.env.PORT ?? 3100);
+		const httpServer = createServer(async (req, res) => {
+			const host = req.headers.host ?? "";
+			if (!/^(?:127\\.0\\.0\\.1|localhost|\\[::1\\])(?::\\d+)?$/i.test(host)) {
+				res.writeHead(403, { "content-type": "application/json" });
+				res.end(JSON.stringify({ error: "Forbidden host" }));
+				return;
+			}
+			if (req.method === "GET" && req.url === "/healthz/live") {
+				res.writeHead(200, { "content-type": "application/json" });
+				res.end(JSON.stringify({ ok: true }));
+				return;
+			}
+			if (req.method === "GET" && req.url === "/.well-known/mcp.json") {
+				res.writeHead(200, { "content-type": "application/json" });
+				res.end(JSON.stringify({ name: ${JSON.stringify(spec.specId)}, version: ${JSON.stringify(spec.version)}, mode: "meta", tools: TOOLS }));
+				return;
+			}
+			if (req.method === "POST" && req.url === "/mcp") {
+				const chunks: Buffer[] = [];
+				for await (const c of req) chunks.push(c as Buffer);
+				const rpc = JSON.parse(Buffer.concat(chunks).toString("utf8")) as { id?: unknown; method?: string; params?: Record<string, unknown> };
+				let result: unknown = {};
+				if (rpc.method === "initialize") {
+					result = { protocolVersion: "2024-11-05", capabilities: { tools: {} }, serverInfo: { name: ${JSON.stringify(spec.specId)}, version: ${JSON.stringify(spec.version)} } };
+				} else if (rpc.method === "tools/list") {
+					result = { tools: TOOLS };
+				} else if (rpc.method === "tools/call") {
+					const params = rpc.params ?? {};
+					result = await handleMetaToolCall(String(params.name ?? ""), (params.arguments ?? {}) as Record<string, unknown>);
+				}
+				res.writeHead(200, { "content-type": "application/json" });
+				res.end(JSON.stringify({ jsonrpc: "2.0", id: rpc.id ?? null, result }));
+				return;
+			}
+			res.writeHead(404, { "content-type": "application/json" });
+			res.end(JSON.stringify({ error: "Not found" }));
+		});
+		httpServer.listen(port, "127.0.0.1");
+		return;
+	}
+	const server = createMcpServer();
+	const transport = new StdioServerTransport();
+	await server.connect(transport);
+}
+
+main().catch((err) => {
+	console.error(err);
+	process.exit(1);
+});
+`;
+}
+
 /** Compiles a GraftSpec into a standalone TypeScript MCP server package. */
 export function compileMcpTs(
 	spec: GraftSpec,
@@ -225,7 +632,11 @@ export function compileMcpTs(
 ): CompileManifest {
 	const validated = validateSpecForCompile(spec);
 	const groupedSpec = ensureGroupedSpec(validated);
-	const tools = graftSpecToMcpTools(groupedSpec);
+	const mode = options.mode ?? "static";
+	const tools =
+		mode === "meta"
+			? buildMetaMcpTools(groupedSpec.title)
+			: graftSpecToMcpTools(groupedSpec);
 	const transport = options.transport ?? "stdio";
 	const gradeReport = gradeTools(tools, {
 		target: options.outputDir,
@@ -300,6 +711,7 @@ export function compileMcpTs(
 			name: groupedSpec.specId,
 			title: groupedSpec.title,
 			version: groupedSpec.version,
+			mode,
 			transport,
 			tools,
 		},
@@ -307,15 +719,16 @@ export function compileMcpTs(
 		2,
 	);
 
+	const serverSource =
+		mode === "meta"
+			? renderMcpTsMetaServer(groupedSpec, tools, transport)
+			: renderMcpTsServer(groupedSpec, tools, transport);
+
 	const generatedFiles = [
 		writeCompiledFile(options.outputDir, "package.json", `${pkgJson}\n`),
 		writeCompiledFile(options.outputDir, "tsconfig.json", `${tsconfigJson}\n`),
 		writeCompiledFile(options.outputDir, "Dockerfile", dockerfile),
-		writeCompiledFile(
-			options.outputDir,
-			"src/server.ts",
-			renderMcpTsServer(groupedSpec, tools, transport),
-		),
+		writeCompiledFile(options.outputDir, "src/server.ts", serverSource),
 		writeCompiledFile(
 			options.outputDir,
 			"tools.json",
@@ -343,6 +756,7 @@ export function compileMcpTs(
 		specId: groupedSpec.specId,
 		specRevision: groupedSpec.revision,
 		target: "mcp-ts",
+		mode,
 		transport,
 		outputDir: options.outputDir,
 		generatedFiles,

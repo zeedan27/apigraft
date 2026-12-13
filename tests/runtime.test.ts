@@ -12,6 +12,7 @@ import type {
 	BrowserLoader,
 	BrowserNetworkResponseLike,
 } from "../src/learn/index.js";
+import { searchOperationsBm25 } from "../src/runtime/bm25.js";
 import {
 	CursorStore,
 	createRuntimeContext,
@@ -844,5 +845,107 @@ describe("Slice 5: Tiered Self-Healing Runtime", () => {
 			}),
 		).rejects.toMatchObject({ code: "HEAL_FAILED" });
 		expect(ctx.store.load("runtime-test").revision).toBe(3);
+	});
+
+	it("ranks operations deterministically via BM25 with score > 0 floor, tie-breaking, and honest emptyReason", () => {
+		const specA = buildSpec("https://a.example.com");
+		specA.specId = "alpha-api";
+		specA.operations = [
+			{
+				opId: "createInvoice",
+				resource: "invoice",
+				action: "create",
+				summary: "Create invoice",
+				description: "Generate a new billing invoice for a customer account.",
+				method: "POST",
+				pathTemplate: "/invoices",
+				params: [],
+				extraction: { rootPointer: "", compactFields: ["id"] },
+				annotations: {
+					readOnlyHint: false,
+					destructiveHint: false,
+					idempotentHint: false,
+					openWorldHint: true,
+				},
+				examples: [],
+			},
+			{
+				opId: "listUsers",
+				resource: "user",
+				action: "list",
+				summary: "List users",
+				description: "List workspace users.",
+				method: "GET",
+				pathTemplate: "/users",
+				params: [],
+				extraction: { rootPointer: "", compactFields: ["id"] },
+				annotations: {
+					readOnlyHint: true,
+					destructiveHint: false,
+					idempotentHint: true,
+					openWorldHint: true,
+				},
+				examples: [],
+			},
+		];
+		const specB = buildSpec("https://b.example.com");
+		specB.specId = "beta-api";
+		specB.operations = [
+			{
+				opId: "listUsers",
+				resource: "user",
+				action: "list",
+				summary: "List users",
+				description: "List workspace users.",
+				method: "GET",
+				pathTemplate: "/users",
+				params: [],
+				extraction: { rootPointer: "", compactFields: ["id"] },
+				annotations: {
+					readOnlyHint: true,
+					destructiveHint: false,
+					idempotentHint: true,
+					openWorldHint: true,
+				},
+				examples: [],
+			},
+		];
+
+		// Single-op spec still clears score > 0
+		const singleRes = searchOperationsBm25([specB], "users");
+		expect(singleRes.totalIndexedOperations).toBe(1);
+		expect(singleRes.matches).toHaveLength(1);
+		expect(singleRes.matches[0]?.score).toBeGreaterThan(0);
+
+		// Multi-spec ranking
+		const ranked = searchOperationsBm25([specA, specB], "billing invoice");
+		expect(ranked.totalIndexedOperations).toBe(3);
+		expect(ranked.matches[0]?.opId).toBe("createInvoice");
+		expect(ranked.matches[0]?.specId).toBe("alpha-api");
+		expect(ranked.emptyReason).toBeUndefined();
+
+		// Deterministic tie-breaking by specId
+		const tied = searchOperationsBm25([specB, specA], "list users");
+		expect(tied.matches.map((m) => m.specId)).toEqual([
+			"alpha-api",
+			"beta-api",
+		]);
+
+		// Blank query and non-matching query return honest emptyReason
+		const blank = searchOperationsBm25([specA], "   ");
+		expect(blank.matches).toEqual([]);
+		expect(blank.emptyReason).toBeTruthy();
+
+		const miss = searchOperationsBm25([specA], "zzzznotfound");
+		expect(miss.matches).toEqual([]);
+		expect(miss.emptyReason).toBeTruthy();
+
+		// Invalid limit rejected
+		expect(() => searchOperationsBm25([specA], "invoice", 0)).toThrow(
+			ApigraftError,
+		);
+		expect(() => searchOperationsBm25([specA], "invoice", 1.5)).toThrow(
+			ApigraftError,
+		);
 	});
 });

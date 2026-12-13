@@ -3,6 +3,7 @@ import { Command, CommanderError } from "commander";
 import type { SupportedClient } from "./compile/install.js";
 import {
 	ApigraftError,
+	CompileModeSchema,
 	CompileTargetSchema,
 	type EvalCase,
 	EvalCaseSchema,
@@ -594,6 +595,7 @@ export function createCliProgram(
 		.requiredOption("--target <target>", "sdk-ts|sdk-py|mcp-ts|mcp-py")
 		.requiredOption("--out <dir>", "Output directory")
 		.option("--transport <transport>", "stdio|http")
+		.option("--mode <mode>", "static|meta", "static")
 		.option("--min-score <n>", "Minimum MCP grade score")
 		.option("--state-root <dir>", "State root override")
 		.option("--json", "Emit JSON output")
@@ -605,6 +607,15 @@ export function createCliProgram(
 					`Unsupported compile target '${String(opts.target ?? "")}'.`,
 					false,
 					"Use one of: sdk-ts, sdk-py, mcp-ts, mcp-py.",
+				);
+			}
+			const parsedMode = CompileModeSchema.safeParse(opts.mode ?? "static");
+			if (!parsedMode.success) {
+				throw new ApigraftError(
+					"VALIDATION_ERROR",
+					`Unsupported compile mode '${String(opts.mode ?? "")}'.`,
+					false,
+					"Use one of: static, meta.",
 				);
 			}
 			if (
@@ -637,6 +648,7 @@ export function createCliProgram(
 			const manifest = compileSpec(spec, parsedTarget.data, {
 				outputDir: String(opts.out),
 				transport: opts.transport,
+				mode: parsedMode.data,
 				minScore,
 			});
 			io.stdout(JSON.stringify(manifest, null, 2));

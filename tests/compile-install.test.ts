@@ -991,4 +991,107 @@ describe("Slice 7: Multi-Target SDK/MCP Compiler & Client Installer", () => {
 		expect(skillMd).toContain(`\`listPets\`: ${warningMsg}`);
 		expect(skillMd).toContain("`listPets`: Line one ## Injected Heading");
 	});
+
+	it("compiles 50-operation spec in meta mode for mcp-ts and mcp-py with 3 BM25 tools scoring >= 95", async () => {
+		const now = "2026-12-14T00:00:00.000Z";
+		const largeSpec: GraftSpec = {
+			schemaVersion: "1.0.0",
+			specId: "large-enterprise-api",
+			name: "large-enterprise-api",
+			title: "Large Enterprise API",
+			description: "Fifty enterprise operations across resources.",
+			version: "1.0.0",
+			revision: 1,
+			createdAt: now,
+			updatedAt: now,
+			source: {
+				kind: "openapi",
+				locator: "https://api.example.com/openapi.json",
+				contentHash: "sha256:0123456789abcdef0123456789abcdef",
+			},
+			baseUrl: "https://api.example.com",
+			auth: { kind: "none", authRef: null },
+			operations: Array.from({ length: 50 }, (_, idx) => ({
+				opId: `getResource${idx}`,
+				resource: `resource_${idx}`,
+				action: "get",
+				summary: `Get resource ${idx}`,
+				description: `Fetch enterprise record for resource ${idx} by identifier.`,
+				method: "GET" as const,
+				pathTemplate: `/resources/${idx}/{id}`,
+				params: [
+					{
+						name: "id",
+						location: "path" as const,
+						required: true,
+						description: "Unique resource identifier.",
+						schema: { type: "string" },
+					},
+				],
+				extraction: { rootPointer: "", compactFields: ["id"] },
+				annotations: {
+					readOnlyHint: true,
+					destructiveHint: false,
+					idempotentHint: true,
+					openWorldHint: true,
+				},
+				examples: [],
+			})),
+			toolGroups: [],
+		};
+
+		const tsOut = join(makeTempDir(), "mcp-ts-meta-50");
+		const tsManifest = compileSpec(largeSpec, "mcp-ts", {
+			outputDir: tsOut,
+			mode: "meta",
+			minScore: 95,
+		});
+		expect(tsManifest.mode).toBe("meta");
+		expect(tsManifest.toolCount).toBe(3);
+		expect(tsManifest.gradeScore).toBeGreaterThanOrEqual(95);
+
+		const tsTools = await loadToolsFromTarget(tsOut);
+		expect(tsTools.map((t) => t.name)).toEqual([
+			"search_operations",
+			"inspect_operation",
+			"call_operation",
+		]);
+		const tsGrade = gradeTools(tsTools, { target: tsOut, minScore: 95 });
+		expect(tsGrade.letterGrade).toBe("A+");
+		const tsServerSrc = readFileSync(join(tsOut, "src/server.ts"), "utf8");
+		expect(tsServerSrc).toContain("1.5");
+		expect(tsServerSrc).toContain("0.75");
+		expect(tsServerSrc).toContain("emptyReason");
+
+		const pyOut = join(makeTempDir(), "mcp-py-meta-50");
+		const pyManifest = compileSpec(largeSpec, "mcp-py", {
+			outputDir: pyOut,
+			mode: "meta",
+			minScore: 95,
+		});
+		expect(pyManifest.mode).toBe("meta");
+		expect(pyManifest.toolCount).toBe(3);
+		expect(pyManifest.gradeScore).toBeGreaterThanOrEqual(95);
+
+		const pyTools = await loadToolsFromTarget(pyOut);
+		expect(pyTools.map((t) => t.name)).toEqual([
+			"search_operations",
+			"inspect_operation",
+			"call_operation",
+		]);
+		const pyServerSrc = readFileSync(join(pyOut, "server.py"), "utf8");
+		expect(pyServerSrc).toContain("1.5");
+		expect(pyServerSrc).toContain("0.75");
+		expect(pyServerSrc).toContain("emptyReason");
+
+		// Static mode default explicitly recorded on mcp-ts / mcp-py
+		const staticTs = compileSpec(makePetStoreSpec(), "mcp-ts", {
+			outputDir: join(makeTempDir(), "mcp-ts-static-mode"),
+		});
+		expect(staticTs.mode).toBe("static");
+		const staticPy = compileSpec(makePetStoreSpec(), "mcp-py", {
+			outputDir: join(makeTempDir(), "mcp-py-static-mode"),
+		});
+		expect(staticPy.mode).toBe("static");
+	});
 });
