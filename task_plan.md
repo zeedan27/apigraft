@@ -57,9 +57,13 @@
 
 ---
 
-## Phase 4: P — Polish (Placeholder — Expanded at Phase 4 Entry)
+## Phase 4: P — Polish (Headless CLI, Shipped Skill, Generated `SKILL.md` & MCP Self-Grade)
 
-- [ ] Verify CLI `--help`, generated `SKILL.md`, and built-in MCP `100/100` (`A+`) self-grade
+- [x] Polish `skills/apigraft/SKILL.md` (retained Biome-compatible frontmatter formatting, added `--channel <channel>` on `capture` and `PLAYWRIGHT_BROWSER_MISSING` in exit code `1` list)
+- [x] Verify compiled CLI (`node dist/cli.js`) `--help`, `capture --help`, `heal --help`, and negative-path `--channel "   " --json` (`exit 2`, `VALIDATION_ERROR`)
+- [x] Verify compiled CLI end-to-end `learn` (single-sample ID HAR) → `compile --target sdk-ts` (`SKILL.md` observational browser/CORS note + zero secrets + `src/client.ts` MV3-safe wrapper)
+- [x] Verify built-in MCP self-grade `100/100` (`A+`, `0` findings) and full `pnpm run check` pass
+- [x] Flush Phase 4 proof in `progress.md`, update `AGENTS.md`, commit, and stop at Phase 4 Checkpoint
 
 ---
 

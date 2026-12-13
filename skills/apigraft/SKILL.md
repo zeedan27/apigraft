@@ -13,7 +13,7 @@ description: Use when turning websites, OpenAPI/GraphQL specs, HAR captures, or 
 1. **Ingest or Learn a `GraftSpec`:**
    - Static specs or codebases: `apigraft ingest <fileOrDir> --spec-id <slug> --json`
    - HAR 1.2 traffic: `apigraft learn <harFile> --spec-id <slug> --json`
-   - Live browser capture: `apigraft capture <url> --spec-id <slug> [--cdp <url>] --json`
+   - Live browser capture: `apigraft capture <url> --spec-id <slug> [--channel <channel>] [--cdp <url>] --json`
 2. **Execute Operations Safely:**
    - Read-only call with field projection: `apigraft call <specId> <opId> --args '{"id":"1"}' --fields id,name --json`
    - Continuation cursor for responses > 32 KB: `apigraft result <cursorId> --json`
@@ -33,7 +33,7 @@ description: Use when turning websites, OpenAPI/GraphQL specs, HAR captures, or 
 ## Exit Codes
 
 - `0`: OK
-- `1`: Runtime, upstream, or internal error (`RATE_LIMITED`, `UPSTREAM_TIMEOUT`, `SCHEMA_DRIFT`, `HEAL_FAILED`, `INTERNAL_ERROR`)
+- `1`: Runtime, upstream, or internal error (`RATE_LIMITED`, `UPSTREAM_TIMEOUT`, `SCHEMA_DRIFT`, `HEAL_FAILED`, `PLAYWRIGHT_BROWSER_MISSING`, `INTERNAL_ERROR`)
 - `2`: Validation, missing spec/operation, or CLI usage error (`VALIDATION_ERROR`, `SPEC_NOT_FOUND`, `OP_NOT_FOUND`)
 - `3`: Breaking contract diff detected (`BREAKING_DIFF` with `--fail-on-breaking`)
 - `4`: Policy or security block (`WRITE_NOT_ALLOWED`, `AUTH_REQUIRED`, `CHALLENGE_BLOCKED`, `SSRF_BLOCKED`, `PATH_VIOLATION`, `BUDGET_EXCEEDED`)
