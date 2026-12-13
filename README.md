@@ -53,8 +53,11 @@ node dist/cli.js ingest ./openapi.yaml --spec-id my-api --json
 # Execute a read-only operation with field projection
 node dist/cli.js call my-api listItems --fields id,name --json
 
-# Compile a standalone TypeScript MCP server (enforcing grade >= 90)
-node dist/cli.js compile my-api --target mcp-ts --out ./out-mcp --min-score 90
+# Compile a standalone TypeScript MCP server (use --mode meta for 3-tool BM25 mode on large specs)
+node dist/cli.js compile my-api --target mcp-ts --mode meta --out ./out-mcp --min-score 90
+
+# Export a GraftSpec as a standalone secret-free OpenAPI 3.1.0 YAML document
+node dist/cli.js export my-api --format yaml --out ./openapi.yaml
 
 # Grade any MCP tools.json, GraftSpec, or compiled folder
 node dist/cli.js grade ./out-mcp --min-score 90 --format markdown
