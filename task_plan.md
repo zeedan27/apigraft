@@ -116,7 +116,13 @@
     - `src/cli-commands.ts`: (`B-006`) add `--agent`, `--provider-endpoint <url>`, `--model <model>`, and `--api-key-env <envVar>` (reading credentials strictly from `process.env`, never raw CLI key flags) to `apigraft eval`, wiring `createHttpAgentProvider` + `AiBudgetGuard`; (`B-007`) make `grade [target]` optional positional and add `--stdio <cmd>` + repeatable `--stdio-arg <arg>` passing `stdioCommand: [cmd, ...args]` (`shell: false`) to `loadToolsFromTarget`, rejecting missing target+stdio with `VALIDATION_ERROR`.
   - _Test Cases (TDD Red → Green):_ `generateEvalCases` emits `shouldNotTrigger: true` (`toolName: "__none__"`) case; `runDirectEval` passes/fails `shouldNotTrigger` cases correctly; `runAgentEval` passes when model selects `"__none__"` (asserting `invoke` call count `=== 0`) and fails when model selects a real tool on a `shouldNotTrigger` case; CLI `apigraft eval --agent --provider-endpoint ... --model ... --api-key-env ...` against local mock OpenAI endpoint (and rejects missing env var with `VALIDATION_ERROR`); CLI `apigraft grade --stdio <node> --stdio-arg <script>` grades a live stdio MCP server and rejects missing `[target]` + `--stdio` with `VALIDATION_ERROR`.
   - _Done Check:_ SOP update → write failing tests → verify fail → implement → `pnpm run check` → Guard the Bar + adversarial read-only review → flush `task_plan.md` & `progress.md` + commit.
-- [ ] Pre-Checkpoint Convergence Audit (append-only) & Phase 3 Checkpoint
+
+### Phase 3 Convergence Slices
+
+- [x] **Convergence Slice C1: Fix Static `mcp-ts` `OPS` Type Mismatch (`TS2739`) & Generated `catch` Hygiene** (`1` code file: `src/compile/mcp-ts.ts`; Tests: `tests/compile-install.test.ts`; Cites: `architecture/schemas.md §5` `partial` [HIGH], `references/review-and-quality.md §1` `partial` [LOW])
+  - _Test Cases (TDD Red → Green):_ `tsc --noEmit --strict` passes on compiled `mcp-ts` `src/server.ts` for static JSON-only, static `htmlSource`, and meta-mode outputs; generated `src/server.ts` contains zero bare `catch {}` blocks.
+
+- [x] Pre-Checkpoint Convergence Audit (append-only) & Phase 3 Checkpoint
 
 ---
 

@@ -166,3 +166,31 @@
   - Guard the Bar: `0` loosenings (protected configs untouched, zero skipped/weakened tests, zero suppressions, zero `TODO`/stubs).
   - Adversarial review verdict: `NO CRITICAL/IMPORTANT FINDINGS`.
 - **Status:** `Batch 3 Complete (Slices 5–6) — Stopped at Slice-Batch Checkpoint (Next: Pre-Checkpoint Convergence Audit)`
+
+---
+
+## Cycle 3 — Phase 3: Pre-Checkpoint Convergence Audit & Convergence Slice C1
+
+- **Timestamp:** 2026-12-14
+- **Audit Scope:** Strictly read-only audit of `ba1cb7b..HEAD` across `src/`, `tests/`, and `architecture/` against `AGENTS.md`, `findings.md`, `architecture/schemas.md`, `architecture/decisions.md`, and `task_plan.md`.
+- **Checked Counts:**
+  - Additive Schemas: `9/9` passed
+  - `WHEN → THEN` Contracts: `9/9` passed
+  - Security Invariants (`Invariant 1` & `Invariant 2`): `2/2` passed
+  - Cycle 3 Measurable Thresholds: `5/5` passed
+  - Promoted Backlog Items (`B-006`, `B-007`, `B-009`–`B-012`): `6/6` passed
+  - Policy Refusals (`B-013`/`B-014` deferred, `--api-key-env` only, zero anti-bot/DNR/signing bypass): `4/4` passed
+  - Threat Sketch Row #8 & `ADR-006`: `2/2` passed
+  - Clean-Room Zero-Trace & Protected Config/Dependency Lock: `2/2` passed
+  - Compiler Standalone Output & Guard the Bar: `2` findings (`1 HIGH`, `1 LOW`, `0 CRITICAL`) resolved in Convergence Slice C1:
+    1. `[HIGH] partial` (`architecture/schemas.md §5`): Static `mcp-ts` `renderMcpTsServer` annotated `OPS` as `MetaOperationDescriptor[]` while omitting `summary`/`description`/`params[].description`/`params[].schema` (plus untyped `GROUPS` `any[]` and literal `TS2367` transport check under `tsc --strict`). Fixed with `StaticParamDescriptor`/`StaticOperationDescriptor`, explicit `GROUPS` type, and `TRANSPORT` widening (`as "stdio" | "http"`), while preserving `MetaOperationDescriptor` in `renderMetaMcpTsServer`.
+    2. `[LOW] partial` (`references/review-and-quality.md §1`): Bare `catch {}` blocks in generated `mcp-ts` templates replaced with `catch { /* keep raw text fallback */ }`.
+- **Convergence Slice C1 (`1` code file, `1` test file):**
+  - `src/compile/mcp-ts.ts`, `tests/compile-install.test.ts`
+  - **TDD Red → Green Proof:**
+    - Red (`pnpm vitest run tests/compile-install.test.ts`): new test failed on bare `catch {}` and `tsc --noEmit --strict` errors (`TS2739`, `TS7034`/`TS7005`, `TS2367`) on compiled `mcp-ts/src/server.ts`.
+    - Green (`pnpm run check`): exit `0` — `biome check .` (`83` files, `0` errors), `tsc --noEmit` (`0` errors), `vitest run` (`11/11` files, `90/90` tests passed, verifying strict `tsc --noEmit` across `static-json`, `static-html`, and `meta-json` `mcp-ts` outputs), `tsup` ESM + DTS build clean.
+- **Guard the Bar & Adversarial Review (fresh read-only subagent on C1 diff):**
+  - Guard the Bar: `0` loosenings (protected configs and lockfile untouched, zero skipped tests, zero suppressions, zero `TODO`/stubs).
+  - Adversarial review verdict: `No findings survived refutation.`
+- **Status:** `Converged — Phase 3 Complete (Stopped at Phase 3 Checkpoint; Next: Phase 4 Polish)`

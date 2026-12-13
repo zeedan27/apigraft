@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import {
 	existsSync,
+	mkdirSync,
 	mkdtempSync,
 	readFileSync,
 	rmSync,
@@ -1347,5 +1348,75 @@ describe("Slice 7: Multi-Target SDK/MCP Compiler & Client Installer", () => {
 		expect(() => exportOpenApiDocument(leakySpec, { format: "json" })).toThrow(
 			/secret/i,
 		);
+	});
+
+	it("emits strict tsc-clean mcp-ts src/server.ts across static, htmlSource, and meta modes without bare catch {}", () => {
+		const tmpRoot = join(process.cwd(), ".tmp");
+		mkdirSync(tmpRoot, { recursive: true });
+		const workRoot = mkdtempSync(join(tmpRoot, "mcp-ts-tsc-"));
+		tempDirs.push(workRoot);
+
+		const jsonSpec = makePetStoreSpec();
+		const baseOp = jsonSpec.operations[0];
+		if (!baseOp)
+			throw new Error("Expected base operation in makePetStoreSpec()");
+		const htmlSpec: GraftSpec = {
+			...jsonSpec,
+			specId: "html-mcp-check",
+			source: {
+				kind: "html-extract",
+				locator: "https://petstore.example.com/pets",
+				contentHash: "sha256:0123456789abcdef",
+			},
+			operations: [
+				{
+					...baseOp,
+					extraction: {
+						rootPointer: "/pets",
+						compactFields: ["id", "name"],
+						htmlSource: { kind: "next-data", selectorIndex: 0 },
+					},
+				},
+			],
+		};
+
+		const variants: Array<{
+			name: string;
+			spec: GraftSpec;
+			mode: "static" | "meta";
+		}> = [
+			{ name: "static-json", spec: jsonSpec, mode: "static" },
+			{ name: "static-html", spec: htmlSpec, mode: "static" },
+			{ name: "meta-json", spec: jsonSpec, mode: "meta" },
+		];
+
+		for (const variant of variants) {
+			const outDir = join(workRoot, variant.name);
+			compileSpec(variant.spec, "mcp-ts", {
+				outputDir: outDir,
+				mode: variant.mode,
+			});
+			const serverPath = join(outDir, "src/server.ts");
+			const serverSource = readFileSync(serverPath, "utf8");
+			expect(serverSource).not.toMatch(/catch\s*\{\s*\}/);
+
+			execFileSync(
+				process.execPath,
+				[
+					join(process.cwd(), "node_modules/typescript/bin/tsc"),
+					"--noEmit",
+					"--strict",
+					"--target",
+					"ES2023",
+					"--module",
+					"NodeNext",
+					"--moduleResolution",
+					"NodeNext",
+					"--skipLibCheck",
+					serverPath,
+				],
+				{ encoding: "utf8" },
+			);
+		}
 	});
 });
