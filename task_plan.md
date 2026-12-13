@@ -41,7 +41,7 @@
 > Detailed TDD steps, seam assertions, and SOP updates will be expanded at Phase 3 entry after Gate 1 approval.
 
 - [x] Pre-Build Consistency Audit (strictly read-only — `0 CRITICAL`, `0 HIGH`, `0 MEDIUM`; logged in `progress.md`)
-- [ ] **Slice 1: Browser/MV3-Safe & Lint-Clean `sdk-ts` Codegen** (`src/compile/sdk-ts.ts` — 1 code file; SOP: `architecture/compile-and-install.md`; Tests: `tests/compile-install.test.ts`)
+- [x] **Slice 1: Browser/MV3-Safe & Lint-Clean `sdk-ts` Codegen** (`src/compile/sdk-ts.ts` — 1 code file; SOP: `architecture/compile-and-install.md`; Tests: `tests/compile-install.test.ts`)
   - _Consumes:_ `GraftSpec` v1.0.0 (`src/contracts/graft-spec.ts`), `architecture/compile-and-install.md`.
   - _Produces:_ Browser/MV3-safe `sdk-ts` client (`globalThis.fetch` wrapper + `typeof process !== "undefined"` guard), dead-code-free Biome/strict-`tsc`-clean emitted TypeScript, and observational CORS/`Origin`/`Referer` note in `SKILL.md` for web/HAR specs.
   - _Done Check:_ `tests/compile-install.test.ts` (incl. `this`-bound `fetch`, `process`-absent construction, local Biome + strict `tsc --noUnusedLocals --noUnusedParameters`) + `pnpm run check` pass; adversarial review clean.

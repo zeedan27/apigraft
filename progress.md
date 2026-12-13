@@ -36,3 +36,9 @@
   - `HIGH`: `0` (every delta requirement and additive `PLAYWRIGHT_BROWSER_MISSING` contract maps cleanly to Slices 1–3 with explicit `Consumes / Produces / Done Check` seams; zero `[NEEDS CLARIFICATION]` markers).
   - `MEDIUM`: `0` (no unmapped slices or cross-artifact drift).
 - **Status:** `Consistency Audit Passed — Starting Batch 1 (Slices 1–2)`
+
+### Slice 1: Browser/MV3-Safe & Lint-Clean `sdk-ts` Codegen
+
+- **Files:** `architecture/compile-and-install.md`, `src/compile/sdk-ts.ts`, `tests/compile-install.test.ts`
+- **Adversarial Review:** Caught and fixed Biome 80-col line wrapping on `authToken`, bearer/cookie-vault ternaries, `path.replace(...)` (width-aware single/multi-line), `headers`/`cookies`, extended `biome check` + strict `tsc` assertions to authenticated `makePetStoreSpec()` + `har-capture` `SKILL.md` note, and added `&& process.env` guard for minimal browser `process` shims. Guard the Bar: 0 violations.
+- **Verification:** `pnpm run check` passed (`biome check .` 79 files, 0 warnings/errors; `tsc --noEmit` 0 errors; `vitest run` 65/65 tests across 11 files; `tsup` ESM + DTS build succeeded).

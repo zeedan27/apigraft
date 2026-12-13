@@ -6,7 +6,7 @@
 
 Compile a validated `GraftSpec` v1.0.0 into standalone, zero-internal-dependency packages for:
 
-- `sdk-ts`: ESM TypeScript client (`fetch`, typed interfaces, env-var auth, compact field projection)
+- `sdk-ts`: ESM TypeScript client (browser/MV3-safe `globalThis.fetch` wrapper, `typeof process !== "undefined"` env guard, typed interfaces, dead-code-free Biome/strict-`tsc`-clean output, optional env-var auth, compact field projection, observational CORS/`Origin`/`Referer` note in `SKILL.md` for `web-learn`/`har-capture` specs)
 - `sdk-py`: Python client (`httpx` + `pydantic`, env-var auth, compact field projection)
 - `mcp-ts`: TypeScript MCP server (`@modelcontextprotocol/sdk` + `zod`, `stdio`/`http`, `Dockerfile`, `tools.json`, `/.well-known/mcp.json`, `SKILL.md`, `eval_cases.json`)
 - `mcp-py`: Python FastMCP server (`fastmcp` + `httpx` + `pydantic`, `Dockerfile`, `tools.json`, `/.well-known/mcp.json`, `SKILL.md`, `eval_cases.json`)
@@ -20,3 +20,4 @@ And provide an idempotent MCP client config installer (`installMcpClientConfig`)
 3. **CRUD Grouping & Grade Threshold:** When `spec.toolGroups` is empty and any resource has `>= 3` operations, `ensureGroupedSpec` synthesizes `manage_<resource>` (`grouped: true`) so compiled MCP servers avoid `G10` sprawl and score `>= 90` on `gradeTools`.
 4. **Write-Safety Guard:** Generated MCP servers default to blocking non-`readOnly` mutations unless `APIGRAFT_ALLOW_WRITES=1` is explicitly set.
 5. **Idempotent Client Config Install:** `installMcpClientConfig` validates `serverName` against `/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/`, rejects malformed existing JSON with `VALIDATION_ERROR`, skips mutation if the entry already matches (`changed: false`), creates `<configPath>.bak` before modifying an existing file, and writes atomically via sibling temp file + `renameSync`.
+6. **Browser / WebExtension MV3 Safety & Zero Lint Noise (`sdk-ts`):** Generated `sdk-ts` clients wrap default `fetch` via `(input, init) => globalThis.fetch(input, init)` to avoid `Illegal invocation` on `WorkerGlobalScope`, guard `process.env` reads with `typeof process !== "undefined"`, omit unused `authToken`/`cookies` scaffolding and use `const path` when no path parameters exist, format with double quotes, tabs, template literals, and dot property access so emitted output passes `biome check` and strict `tsc --noEmit --noUnusedLocals --noUnusedParameters`. For `web-learn`/`har-capture` specs, generated `SKILL.md` includes a strictly observational CORS/`Origin`/`Referer` runtime note (never generating DNR or header-spoofing bypass rules).

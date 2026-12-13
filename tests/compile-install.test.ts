@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import {
 	existsSync,
 	mkdtempSync,
@@ -9,6 +10,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { runInNewContext } from "node:vm";
 import { afterEach, describe, expect, it } from "vitest";
 import { compileSpec, installMcpClientConfig } from "../src/compile/install.js";
 import { ensureGroupedSpec, writeCompiledFile } from "../src/compile/sdk-ts.js";
@@ -425,5 +427,260 @@ describe("Slice 7: Multi-Target SDK/MCP Compiler & Client Installer", () => {
 				configPath: join(dir, "cursor.json"),
 			}),
 		).toThrow(/Invalid serverName/i);
+	});
+
+	it("emits browser/MV3-safe sdk-ts that avoids Illegal invocation on globalThis.fetch and guards process.env", async () => {
+		const spec = makePetStoreSpec();
+		const outAuthDir = join(makeTempDir(), "sdk-ts-browser-auth");
+		compileSpec(spec, "sdk-ts", { outputDir: outAuthDir });
+
+		const clientSource = readFileSync(
+			join(outAuthDir, "src/client.ts"),
+			"utf8",
+		);
+		expect(clientSource).toContain(
+			'typeof process !== "undefined" && process.env',
+		);
+		expect(clientSource).toContain(
+			"options.fetchImpl ?? ((input, init) => globalThis.fetch(input, init))",
+		);
+		execFileSync(
+			process.execPath,
+			[
+				join(process.cwd(), "node_modules/@biomejs/biome/bin/biome"),
+				"check",
+				join(outAuthDir, "src/client.ts"),
+			],
+			{ encoding: "utf8" },
+		);
+
+		// Verify constructor does not throw ReferenceError when `process` is absent (browser/MV3 WorkerGlobalScope).
+		const compiledJs = execFileSync(
+			process.execPath,
+			[
+				join(process.cwd(), "node_modules/typescript/bin/tsc"),
+				join(outAuthDir, "src/client.ts"),
+				"--strict",
+				"--noUnusedLocals",
+				"--noUnusedParameters",
+				"--target",
+				"ES2023",
+				"--module",
+				"CommonJS",
+				"--moduleResolution",
+				"Node",
+				"--skipLibCheck",
+				"--outDir",
+				join(outAuthDir, "cjs"),
+			],
+			{ encoding: "utf8" },
+		);
+		expect(compiledJs).toBe("");
+		const cjsCode = readFileSync(join(outAuthDir, "cjs/client.js"), "utf8");
+		const sandbox: Record<string, unknown> = {
+			exports: {} as Record<string, unknown>,
+			URL,
+			fetch: function (this: unknown) {
+				if (this !== sandbox.globalThis) {
+					throw new TypeError(
+						"Failed to execute 'fetch' on 'WorkerGlobalScope': Illegal invocation",
+					);
+				}
+				return Promise.resolve(
+					new Response(JSON.stringify([{ id: "1", name: "Bolt" }]), {
+						status: 200,
+						headers: { "content-type": "application/json" },
+					}),
+				);
+			},
+		};
+		runInNewContext("globalThis.fetch = fetch;", sandbox);
+		sandbox.globalThis = runInNewContext("globalThis", sandbox);
+		runInNewContext(cjsCode, sandbox);
+		const ClientCtor = (sandbox.exports as Record<string, unknown>)
+			.PetstoreApiClient as new (
+			opts?: Record<string, unknown>,
+		) => {
+			listPets: (params?: Record<string, unknown>) => Promise<unknown>;
+		};
+		const sandboxClient = new ClientCtor();
+		const sandboxRes = await sandboxClient.listPets();
+		expect(sandboxRes).toEqual([{ id: "1", name: "Bolt" }]);
+
+		// Also verify direct ESM import against a strict `this === globalThis` fetch wrapper.
+		const origFetch = globalThis.fetch;
+		globalThis.fetch = function (
+			this: unknown,
+			_input: unknown,
+			_init?: unknown,
+		) {
+			if (this !== globalThis) {
+				throw new TypeError(
+					"Failed to execute 'fetch' on 'WorkerGlobalScope': Illegal invocation",
+				);
+			}
+			return Promise.resolve(
+				new Response(JSON.stringify([{ id: "2", name: "Nova" }]), {
+					status: 200,
+					headers: { "content-type": "application/json" },
+				}),
+			);
+		} as typeof fetch;
+		try {
+			const mod = (await import(
+				`${pathToFileURL(join(outAuthDir, "src/client.ts")).href}?t=${Date.now()}`
+			)) as {
+				PetstoreApiClient: new (
+					opts?: Record<string, unknown>,
+				) => {
+					listPets: (params?: Record<string, unknown>) => Promise<unknown>;
+				};
+			};
+			const client = new mod.PetstoreApiClient();
+			expect(await client.listPets()).toEqual([{ id: "2", name: "Nova" }]);
+		} finally {
+			globalThis.fetch = origFetch;
+		}
+	});
+
+	it("emits lint-clean, dead-code-free sdk-ts passing biome check and strict tsc with observational web SKILL.md note", () => {
+		const now = "2026-12-13T00:00:00.000Z";
+		const webSpec: GraftSpec = {
+			schemaVersion: "1.0.0",
+			specId: "web-mail-api",
+			name: "web-mail-api",
+			title: "Web Mail API",
+			description: "Create temporary addresses and read messages.",
+			version: "1.0.0",
+			revision: 1,
+			createdAt: now,
+			updatedAt: now,
+			source: {
+				kind: "web-learn",
+				locator: "https://mail.example.com",
+				contentHash: "sha256:0123456789abcdef0123456789abcdef",
+			},
+			baseUrl: "https://mail.example.com",
+			auth: {
+				kind: "none",
+				authRef: null,
+			},
+			operations: [
+				{
+					opId: "generateEmail",
+					resource: "email",
+					action: "generate",
+					summary: "Generate email",
+					description: "Generate a new temporary email address.",
+					method: "POST",
+					pathTemplate: "/api/generate-email",
+					params: [],
+					extraction: {
+						rootPointer: "",
+						compactFields: ["email"],
+					},
+					annotations: {
+						readOnlyHint: false,
+						destructiveHint: false,
+						idempotentHint: false,
+						openWorldHint: true,
+					},
+					examples: [],
+				},
+				{
+					opId: "getMessage",
+					resource: "message",
+					action: "get",
+					summary: "Get message",
+					description: "Fetch a single message by its identifier.",
+					method: "GET",
+					pathTemplate: "/api/message/{id}",
+					params: [
+						{
+							name: "id",
+							location: "path",
+							required: true,
+							description: "Message identifier.",
+							schema: { type: "string" },
+						},
+					],
+					extraction: {
+						rootPointer: "",
+						compactFields: ["id", "subject"],
+					},
+					annotations: {
+						readOnlyHint: true,
+						destructiveHint: false,
+						idempotentHint: true,
+						openWorldHint: true,
+					},
+					examples: [],
+				},
+			],
+			toolGroups: [],
+		};
+
+		const outDir = join(makeTempDir(), "sdk-ts-clean");
+		compileSpec(webSpec, "sdk-ts", { outputDir: outDir });
+
+		const clientFile = join(outDir, "src/client.ts");
+		const clientSource = readFileSync(clientFile, "utf8");
+		expect(clientSource).toContain('const path = "/api/generate-email";');
+		expect(clientSource).not.toContain("authToken");
+		expect(clientSource).not.toContain("cookies");
+		expect(clientSource).toContain(
+			`\`HTTP \${res.status} calling \${method} \${path}\``,
+		);
+
+		const skillMd = readFileSync(join(outDir, "SKILL.md"), "utf8");
+		expect(skillMd).toContain("Origin");
+		expect(skillMd).toContain("Referer");
+		expect(skillMd).toContain("CORS");
+		expect(skillMd).not.toContain("declarativeNetRequest");
+
+		const harDir = join(makeTempDir(), "sdk-ts-har-note");
+		compileSpec(
+			{
+				...webSpec,
+				source: { ...webSpec.source, kind: "har-capture" },
+			},
+			"sdk-ts",
+			{ outputDir: harDir },
+		);
+		const harSkillMd = readFileSync(join(harDir, "SKILL.md"), "utf8");
+		expect(harSkillMd).toContain("Origin");
+		expect(harSkillMd).toContain("Referer");
+		expect(harSkillMd).toContain("CORS");
+		expect(harSkillMd).not.toContain("declarativeNetRequest");
+
+		execFileSync(
+			process.execPath,
+			[
+				join(process.cwd(), "node_modules/@biomejs/biome/bin/biome"),
+				"check",
+				clientFile,
+			],
+			{ encoding: "utf8" },
+		);
+
+		execFileSync(
+			process.execPath,
+			[
+				join(process.cwd(), "node_modules/typescript/bin/tsc"),
+				"--noEmit",
+				"--strict",
+				"--noUnusedLocals",
+				"--noUnusedParameters",
+				"--target",
+				"ES2023",
+				"--module",
+				"NodeNext",
+				"--moduleResolution",
+				"NodeNext",
+				"--skipLibCheck",
+				clientFile,
+			],
+			{ encoding: "utf8" },
+		);
 	});
 });
