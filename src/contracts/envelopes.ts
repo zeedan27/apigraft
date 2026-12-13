@@ -126,6 +126,25 @@ export const CallEnvelopeSchema = z.object({
 		.nullable(),
 });
 
+export const OperationSearchMatchSchema = z.object({
+	specId: z.string().min(1),
+	opId: z.string().min(1),
+	resource: z.string().min(1),
+	action: z.string().min(1),
+	method: z.enum(["GET", "POST", "PUT", "PATCH", "DELETE"]),
+	pathTemplate: z.string().startsWith("/"),
+	summary: z.string().min(1),
+	readOnlyHint: z.boolean(),
+	score: z.number().positive(),
+});
+
+export const OperationSearchReportSchema = z.object({
+	query: z.string(),
+	totalIndexedOperations: z.number().int().nonnegative(),
+	matches: z.array(OperationSearchMatchSchema),
+	emptyReason: z.string().min(1).optional(),
+});
+
 export const CompileTargetSchema = z.enum([
 	"sdk-ts",
 	"sdk-py",
@@ -133,11 +152,14 @@ export const CompileTargetSchema = z.enum([
 	"mcp-py",
 ]);
 
+export const CompileModeSchema = z.enum(["static", "meta"]);
+
 export const CompileManifestSchema = z.object({
 	schemaVersion: z.literal(1),
 	specId: z.string().min(1),
 	specRevision: z.number().int().positive(),
 	target: CompileTargetSchema,
+	mode: CompileModeSchema.optional(),
 	transport: z.enum(["stdio", "http"]).optional(),
 	outputDir: z.string().min(1),
 	generatedFiles: z.array(z.string()),
@@ -192,6 +214,7 @@ export const EvalCaseSchema = z.object({
 	expectJsonPaths: z.array(z.string()).optional(),
 	expectErrorCode: ApigraftErrorCodeSchema.optional(),
 	naturalLanguagePrompt: z.string().optional(),
+	shouldNotTrigger: z.boolean().optional(),
 });
 
 export const EvalReportSchema = z.object({
@@ -245,7 +268,10 @@ export const VaultEnvelopeSchema = z.object({
 
 export type CallRequest = z.infer<typeof CallRequestSchema>;
 export type CallEnvelope = z.infer<typeof CallEnvelopeSchema>;
+export type OperationSearchMatch = z.infer<typeof OperationSearchMatchSchema>;
+export type OperationSearchReport = z.infer<typeof OperationSearchReportSchema>;
 export type CompileTarget = z.infer<typeof CompileTargetSchema>;
+export type CompileMode = z.infer<typeof CompileModeSchema>;
 export type CompileManifest = z.infer<typeof CompileManifestSchema>;
 export type GradeRuleId = z.infer<typeof GradeRuleIdSchema>;
 export type GradeReport = z.infer<typeof GradeReportSchema>;

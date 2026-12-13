@@ -52,6 +52,7 @@ export interface BrowserPageLike {
 		},
 	): Promise<BrowserPageResponseLike | null>;
 	waitForTimeout?(ms: number): Promise<void>;
+	evaluate?<T>(pageFunction: () => T | Promise<T>): Promise<T>;
 	close(): Promise<void>;
 }
 
@@ -88,10 +89,58 @@ export interface CaptureBrowserOptions {
 	loader?: BrowserLoader;
 }
 
+export interface ObservedModelContextTool {
+	name: string;
+	description?: string;
+}
+
 export interface BrowserCaptureResult {
 	exchanges: NormalizedExchange[];
 	authPolicy: AuthPolicy;
 	baseUrl: string;
+	pageBody?: string;
+	pageStatus?: number;
+	pageHeaders?: Record<string, string>;
+	pageUrl?: string;
+	modelContextTools?: ObservedModelContextTool[];
+}
+
+const MAX_CAPTURED_PAGE_BODY_CHARS = 10 * 1024 * 1024;
+const MAX_MODEL_CONTEXT_TOOLS = 50;
+const MAX_MODEL_CONTEXT_DESC_CHARS = 200;
+
+function sanitizeObservedModelContextTools(
+	raw: unknown,
+): ObservedModelContextTool[] {
+	if (!Array.isArray(raw)) {
+		return [];
+	}
+	const out: ObservedModelContextTool[] = [];
+	for (const item of raw) {
+		if (out.length >= MAX_MODEL_CONTEXT_TOOLS) {
+			break;
+		}
+		if (!item || typeof item !== "object" || Array.isArray(item)) {
+			continue;
+		}
+		const rec = item as Record<string, unknown>;
+		if (typeof rec.name !== "string" || !rec.name.trim()) {
+			continue;
+		}
+		const name = redactString(rec.name.trim()).slice(0, 80);
+		if (typeof rec.description === "string" && rec.description.trim()) {
+			out.push({
+				name,
+				description: redactString(rec.description.trim()).slice(
+					0,
+					MAX_MODEL_CONTEXT_DESC_CHARS,
+				),
+			});
+		} else {
+			out.push({ name });
+		}
+	}
+	return out;
 }
 
 const CHALLENGE_BODY_PATTERNS: RegExp[] = [
@@ -308,6 +357,14 @@ export async function captureBrowserTraffic(
 	targetUrl: string,
 	options: CaptureBrowserOptions = {},
 ): Promise<BrowserCaptureResult> {
+	if (options.channel !== undefined && !options.channel.trim()) {
+		throw new ApigraftError(
+			"VALIDATION_ERROR",
+			"Invalid empty browser channel.",
+			false,
+			"Pass a non-empty browser channel (e.g. 'msedge' or 'chrome').",
+		);
+	}
 	const allowLocal = options.allowLocal ?? false;
 	const lookupFn: DnsLookupFn =
 		options.lookupFn ?? ((hostname: string) => lookup(hostname, { all: true }));
@@ -458,12 +515,17 @@ export async function captureBrowserTraffic(
 		if (ssrfError) {
 			throw ssrfError;
 		}
+		let pageBody: string | undefined;
+		let pageStatus: number | undefined;
+		let pageHeaders: Record<string, string> | undefined;
+		let pageUrl: string | undefined;
 		if (navRes) {
 			const navBody = await navRes.text().catch(() => "");
+			const navHeaders = navRes.headers();
 			const wall = detectChallengeOrAuthWall({
 				status: navRes.status(),
 				url: navRes.url(),
-				headers: navRes.headers(),
+				headers: navHeaders,
 				bodyText: navBody,
 			});
 			if (wall === "CHALLENGE_BLOCKED") {
@@ -482,6 +544,44 @@ export async function captureBrowserTraffic(
 					"Authenticate via 'apigraft vault set' or '--cdp' in a user-logged-in browser.",
 				);
 			}
+			pageStatus = navRes.status();
+			try {
+				pageUrl = sanitizeUrlAndQuery(navRes.url()).cleanUrl;
+			} catch {
+				pageUrl = redactString(navRes.url());
+			}
+			pageHeaders = redactHeaderMap(
+				Object.entries(navHeaders).map(([name, value]) => ({ name, value })),
+			);
+			pageBody = navBody.slice(0, MAX_CAPTURED_PAGE_BODY_CHARS);
+		}
+
+		let modelContextTools: ObservedModelContextTool[] = [];
+		if (page.evaluate) {
+			try {
+				const rawTools = await page.evaluate(async () => {
+					const g = globalThis as {
+						document?: { modelContext?: Record<string, unknown> };
+						navigator?: { modelContext?: Record<string, unknown> };
+					};
+					const ctx = g.document?.modelContext ?? g.navigator?.modelContext;
+					if (!ctx || typeof ctx !== "object") {
+						return [];
+					}
+					const source = Array.isArray(ctx.tools)
+						? ctx.tools
+						: typeof ctx.listTools === "function"
+							? await (ctx.listTools as () => unknown)()
+							: typeof ctx.getTools === "function"
+								? await (ctx.getTools as () => unknown)()
+								: [];
+					return Array.isArray(source) ? source : [];
+				});
+				modelContextTools = sanitizeObservedModelContextTools(rawTools);
+			} catch {
+				// Passive observation must never fail capture if modelContext throws
+				modelContextTools = [];
+			}
 		}
 
 		if (page.waitForTimeout) {
@@ -499,6 +599,11 @@ export async function captureBrowserTraffic(
 			exchanges,
 			authPolicy: inferAuthPolicyFromHeaders(rawHeaderLists),
 			baseUrl: `${parsedUrl.protocol}//${parsedUrl.host}`,
+			...(pageBody !== undefined ? { pageBody } : {}),
+			...(pageStatus !== undefined ? { pageStatus } : {}),
+			...(pageHeaders !== undefined ? { pageHeaders } : {}),
+			...(pageUrl !== undefined ? { pageUrl } : {}),
+			...(modelContextTools.length > 0 ? { modelContextTools } : {}),
 		};
 	} finally {
 		if (page) {

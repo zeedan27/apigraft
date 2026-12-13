@@ -1024,4 +1024,279 @@ describe("Slice 4: Web Traffic Learning & HAR/Browser Capture", () => {
 			}),
 		).rejects.toBe(cdpErr);
 	});
+
+	it("keeps digit-bearing lowercase snake_case static slugs static (B-010) and prevents path/query param collisions (B-011)", () => {
+		// B-010: digit-bearing lowercase snake_case slugs stay static
+		const snakeOps = clusterExchangesToOperations([
+			makeExchange("https://api.example.com/api/export_v2_report", {
+				ok: true,
+			}),
+			makeExchange("https://api.example.com/api/export_v1_to_v2_3", {
+				ok: true,
+			}),
+			makeExchange(
+				"https://api.example.com/api/items/550e8400-e29b-41d4-a716-446655440000",
+				{ ok: true },
+			),
+		]);
+		const snake1 = snakeOps.find(
+			(o) => o.pathTemplate === "/api/export_v2_report",
+		);
+		const snake2 = snakeOps.find(
+			(o) => o.pathTemplate === "/api/export_v1_to_v2_3",
+		);
+		const uuidOp = snakeOps.find((o) => o.pathTemplate === "/api/items/{id}");
+		expect(snake1?.params).toEqual([]);
+		expect(snake2?.params).toEqual([]);
+		expect(uuidOp?.params).toHaveLength(1);
+
+		// B-011: single-example path/query collision guard
+		const singleCollision = clusterExchangesToOperations([
+			makeExchange(
+				"https://api.example.com/api/items/42?id=foo&limit=10",
+				{ id: 42 },
+				{ queryParams: { id: "foo", limit: "10" } },
+			),
+		]);
+		expect(singleCollision[0]?.pathTemplate).toBe("/api/items/{id}");
+		expect(singleCollision[0]?.params.filter((p) => p.name === "id")).toEqual([
+			expect.objectContaining({
+				name: "id",
+				location: "path",
+				required: true,
+			}),
+		]);
+		expect(
+			singleCollision[0]?.params.filter((p) => p.name === "limit"),
+		).toEqual([
+			expect.objectContaining({
+				name: "limit",
+				location: "query",
+			}),
+		]);
+		expect(singleCollision[0]?.examples[0]?.args).toEqual({
+			id: 42,
+			limit: "10",
+		});
+
+		// B-011: multi-example path/query collision guard
+		const learnedCollision = learnOperationFromExamples([
+			makeExchange(
+				"https://api.example.com/api/items/101?param1=foo&limit=10",
+				{ id: "101" },
+				{ queryParams: { param1: "foo", limit: "10" } },
+			),
+			makeExchange(
+				"https://api.example.com/api/items/202?param1=bar&limit=20",
+				{ id: "202" },
+				{ queryParams: { param1: "bar", limit: "20" } },
+			),
+			makeExchange(
+				"https://api.example.com/api/items/303?param1=baz&limit=30",
+				{ id: "303" },
+				{ queryParams: { param1: "baz", limit: "30" } },
+			),
+		]);
+		expect(learnedCollision.pathTemplate).toBe("/api/items/{param1}");
+		expect(learnedCollision.params.filter((p) => p.name === "param1")).toEqual([
+			expect.objectContaining({
+				name: "param1",
+				location: "path",
+				required: true,
+			}),
+		]);
+		expect(learnedCollision.params.filter((p) => p.name === "limit")).toEqual([
+			expect.objectContaining({
+				name: "limit",
+				location: "query",
+			}),
+		]);
+		expect(learnedCollision.examples[0]?.args.param1).toBe("101");
+		expect(learnedCollision.examples[0]?.args.limit).toBe("10");
+	});
+
+	it("emits redacted observational warnings for signing headers, rotating headers, and GraphQL persisted queries", () => {
+		const rawSig = "hmac-sig-9f8e7d6c5b4a3210abcdef1234567890";
+		const rawHash =
+			"a1b2c3d4e5f60718293a4b5c6d7e8f9011223344556677889900aabbccddeeff";
+		const rawRot1 = "Xk9mP2qR7tV4wZ8bN1cF5hJ3kL6nQ0sU";
+		const rawRot2 = "Ab3Cd5Ef7Gh9Ij1Kl3Mn5Op7Qr9St1Uv";
+
+		const ops = clusterExchangesToOperations([
+			makeExchange(
+				"https://api.example.com/graphql",
+				{ data: { ok: true } },
+				{
+					method: "POST",
+					requestHeaders: {
+						"x-signature": rawSig,
+						"x-hmac-sha256": rawSig,
+						"x-hub-signature-256": rawSig,
+						"x-nonce": "nonce-111",
+						"x-timestamp": "1730000000",
+						"x-amz-signature": "amz-secret-sig-111",
+						"x-csrf-token": "csrf-secret-111",
+						"x-client-proof": rawRot1,
+						"x-static-header": "fixed-value-1234567890abcdef",
+					},
+					requestBody: {
+						extensions: {
+							persistedQuery: {
+								sha256Hash: rawHash,
+							},
+						},
+					},
+				},
+			),
+			makeExchange(
+				"https://api.example.com/graphql",
+				{ data: { ok: true } },
+				{
+					method: "POST",
+					requestHeaders: {
+						"x-signature": rawSig,
+						"x-client-proof": rawRot2,
+						"x-static-header": "fixed-value-1234567890abcdef",
+					},
+					queryParams: {
+						extensions: JSON.stringify({
+							persistedQuery: { sha256Hash: rawHash },
+						}),
+					},
+				},
+			),
+		]);
+
+		expect(ops).toHaveLength(1);
+		const warnings = ops[0]?.warnings ?? [];
+		expect(warnings.length).toBeGreaterThanOrEqual(4);
+		expect(warnings.length).toBeLessThanOrEqual(10);
+		const joined = warnings.join("\n");
+		expect(joined).toMatch(/x-signature/i);
+		expect(joined).toMatch(/x-client-proof/i);
+		expect(joined).toMatch(/persistedQuery|sha256Hash/i);
+		expect(joined).not.toMatch(/x-static-header/i);
+		// Zero raw secret/token values leaked into warnings
+		expect(joined).not.toContain(rawSig);
+		expect(joined).not.toContain(rawHash);
+		expect(joined).not.toContain(rawRot1);
+		expect(joined).not.toContain(rawRot2);
+		expect(joined).not.toContain("amz-secret-sig-111");
+		expect(joined).not.toContain("csrf-secret-111");
+
+		// Capped at <= 10 warnings even with >10 signing headers
+		const manyHeaders: Record<string, string> = {};
+		for (let i = 0; i < 14; i++) {
+			manyHeaders[`x-hmac-key-${i}`] = `secret-hmac-val-${i}`;
+		}
+		const cappedOps = clusterExchangesToOperations([
+			makeExchange(
+				"https://api.example.com/api/signed",
+				{ ok: true },
+				{ requestHeaders: manyHeaders },
+			),
+		]);
+		expect(cappedOps[0]?.warnings?.length).toBe(10);
+	});
+
+	it("validates channel before cdpUrl (B-012) and captures page metadata plus passive modelContext tools", async () => {
+		const publicLookup = async () => [{ address: "93.184.216.34", family: 4 }];
+		let cdpCalled = false;
+		const cdpSpyLoader: BrowserLoader = async () => ({
+			chromium: {
+				launch: async () => {
+					throw new Error("should not call launch");
+				},
+				connectOverCDP: async () => {
+					cdpCalled = true;
+					throw new Error("should not call connectOverCDP");
+				},
+			},
+		});
+
+		await expect(
+			captureBrowserTraffic("https://example.com", {
+				cdpUrl: "http://127.0.0.1:9222",
+				channel: "   ",
+				loader: cdpSpyLoader,
+				lookupFn: publicLookup,
+			}),
+		).rejects.toMatchObject({
+			code: "VALIDATION_ERROR",
+			exitCode: 2,
+		});
+		expect(cdpCalled).toBe(false);
+
+		const prevDocument = (globalThis as Record<string, unknown>).document;
+		const htmlPage =
+			'<html><head><script id="__NEXT_DATA__" type="application/json">{"props":{"pageProps":{"ok":true}}}</script></head><body>Hi</body></html>';
+		const metaLoader: BrowserLoader = async () => ({
+			chromium: {
+				launch: async () => ({
+					newContext: async () => ({
+						newPage: async () => ({
+							on: () => {},
+							goto: async (targetUrl: string) => ({
+								status: () => 200,
+								url: () => `${targetUrl}?token=super_secret_url_token`,
+								headers: () => ({
+									"content-type": "text/html; charset=utf-8",
+									"set-cookie": "session=supersecretcookie",
+								}),
+								text: async () => htmlPage,
+							}),
+							evaluate: async <T>(pageFn: () => T | Promise<T>) =>
+								await pageFn(),
+							close: async () => {},
+						}),
+						close: async () => {},
+					}),
+					close: async () => {},
+				}),
+				connectOverCDP: async () => {
+					throw new Error("unused");
+				},
+			},
+		});
+
+		(globalThis as Record<string, unknown>).document = {
+			modelContext: {
+				listTools: async () => [
+					{
+						name: "search_docs",
+						description: "Search docs with Bearer sk-1234567890abcdef12345",
+					},
+				],
+			},
+		};
+		try {
+			const captured = await captureBrowserTraffic("https://example.com/docs", {
+				loader: metaLoader,
+				lookupFn: publicLookup,
+			});
+			expect(captured.pageStatus).toBe(200);
+			expect(captured.pageUrl).toBe(
+				"https://example.com/docs?token=%5BREDACTED%5D",
+			);
+			expect(captured.pageBody).toBe(htmlPage);
+			expect(captured.pageHeaders?.["set-cookie"]).toBe("[REDACTED]");
+			expect(captured.modelContextTools).toEqual([
+				{
+					name: "search_docs",
+					description: "Search docs with Bearer [REDACTED]",
+				},
+			]);
+			expect(JSON.stringify(captured)).not.toContain("supersecretcookie");
+			expect(JSON.stringify(captured)).not.toContain("super_secret_url_token");
+			expect(JSON.stringify(captured)).not.toContain(
+				"sk-1234567890abcdef12345",
+			);
+		} finally {
+			if (prevDocument === undefined) {
+				delete (globalThis as Record<string, unknown>).document;
+			} else {
+				(globalThis as Record<string, unknown>).document = prevDocument;
+			}
+		}
+	});
 });

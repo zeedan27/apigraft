@@ -17,7 +17,7 @@ import {
 	normalizeResource,
 	slugifySpecId,
 } from "../ingest/index.js";
-import { assertNoSecretsInSpec } from "../security/redaction.js";
+import { assertNoSecretsInSpec, redactString } from "../security/redaction.js";
 import type { SpecStore } from "../storage/spec-store.js";
 import type { NormalizedExchange } from "./har.js";
 
@@ -255,6 +255,8 @@ export function learnOperationFromExamples(
 		);
 	}
 
+	const pathParamNames = new Set(params.map((p) => p.name));
+
 	// Parameterize query keys seen in learning examples (from URL searchParams + queryParams).
 	const queryValuesByKey = new Map<string, string[]>();
 	for (let idx = 0; idx < learnSet.length; idx++) {
@@ -271,6 +273,9 @@ export function learnOperationFromExamples(
 			mergedQuery[k] = v;
 		}
 		for (const [k, v] of Object.entries(mergedQuery)) {
+			if (pathParamNames.has(k)) {
+				continue;
+			}
 			const list = queryValuesByKey.get(k) ?? [];
 			list.push(v);
 			queryValuesByKey.set(k, list);
@@ -291,12 +296,16 @@ export function learnOperationFromExamples(
 	const action = derived.action;
 	const opId = opIdOverride ?? derived.opId;
 	const extraction = inferExtraction(first.responseBody);
+	const warnings = detectOperationWarnings(examples);
 
 	const opExamples: OperationExample[] = examples.slice(0, 3).map((ex) => {
 		const u = new URL(ex.url);
 		const pathArgs = matchesPathTemplate(pathTemplate, u.pathname) ?? {};
 		const args: Record<string, string | number | boolean> = { ...pathArgs };
 		for (const [k, v] of Object.entries(ex.queryParams)) {
+			if (pathParamNames.has(k)) {
+				continue;
+			}
 			args[k] = v;
 		}
 		return {
@@ -329,6 +338,7 @@ export function learnOperationFromExamples(
 			...(first.xssiPrefix ? { xssiPrefix: first.xssiPrefix } : {}),
 		},
 		annotations: defaultAnnotations(method, opId),
+		...(warnings.length > 0 ? { warnings } : {}),
 		examples: opExamples,
 		healMeta: {
 			triggerUrlTemplate: `${new URL(first.url).origin}${pathTemplate}`,
@@ -373,12 +383,197 @@ function isIdLikeSegment(seg: string): boolean {
 		seg.length >= 16 &&
 		/^[A-Za-z0-9_-]+$/.test(seg) &&
 		!/^[a-z0-9]+(?:-[a-z0-9]+)+$/.test(seg) &&
+		!/^[a-z0-9]+(?:_[a-z0-9]+)+$/.test(seg) &&
 		((/[A-Z]/.test(seg) && /[a-z]/.test(seg) && /\d/.test(seg)) ||
 			(seg.match(/\d/g)?.length ?? 0) >= 3)
 	) {
 		return true;
 	}
 	return false;
+}
+
+const KNOWN_SIGNING_HEADER_NAMES = new Set([
+	"x-signature",
+	"x-nonce",
+	"x-timestamp",
+	"x-amz-signature",
+	"x-csrf-token",
+]);
+
+const STANDARD_IGNORED_ROTATION_HEADERS = new Set([
+	"accept",
+	"accept-encoding",
+	"accept-language",
+	"authorization",
+	"cache-control",
+	"connection",
+	"content-length",
+	"content-type",
+	"cookie",
+	"date",
+	"host",
+	"if-modified-since",
+	"if-none-match",
+	"origin",
+	"pragma",
+	"proxy-authorization",
+	"referer",
+	"sec-ch-ua",
+	"sec-ch-ua-mobile",
+	"sec-ch-ua-platform",
+	"sec-fetch-dest",
+	"sec-fetch-mode",
+	"sec-fetch-site",
+	"user-agent",
+	"x-api-key",
+	"x-auth-token",
+	"x-request-id",
+	"x-correlation-id",
+	"traceparent",
+	"tracestate",
+]);
+
+function isKnownSigningHeader(headerName: string): boolean {
+	const lower = headerName.toLowerCase();
+	return (
+		KNOWN_SIGNING_HEADER_NAMES.has(lower) ||
+		lower.startsWith("x-hmac-") ||
+		lower.startsWith("x-hub-signature")
+	);
+}
+
+function shannonEntropy(value: string): number {
+	if (value.length === 0) {
+		return 0;
+	}
+	const counts = new Map<string, number>();
+	for (const ch of value) {
+		counts.set(ch, (counts.get(ch) ?? 0) + 1);
+	}
+	let entropy = 0;
+	for (const count of counts.values()) {
+		const p = count / value.length;
+		entropy -= p * Math.log2(p);
+	}
+	return entropy;
+}
+
+function isHighEntropyToken(value: string): boolean {
+	const trimmed = value.trim();
+	if (trimmed.length < 16 || trimmed === "[REDACTED]" || /\s/.test(trimmed)) {
+		return false;
+	}
+	return shannonEntropy(trimmed) >= 3.2;
+}
+
+function hasGraphqlPersistedQueryHash(obj: unknown): boolean {
+	if (!obj || typeof obj !== "object") {
+		return false;
+	}
+	if (Array.isArray(obj)) {
+		return obj.some((entry) => hasGraphqlPersistedQueryHash(entry));
+	}
+	const rec = obj as Record<string, unknown>;
+	const extensions = rec.extensions;
+	if (
+		!extensions ||
+		typeof extensions !== "object" ||
+		Array.isArray(extensions)
+	) {
+		return false;
+	}
+	const persisted = (extensions as Record<string, unknown>).persistedQuery;
+	if (!persisted || typeof persisted !== "object" || Array.isArray(persisted)) {
+		return false;
+	}
+	const hash = (persisted as Record<string, unknown>).sha256Hash;
+	return typeof hash === "string" && hash.length > 0;
+}
+
+function detectOperationWarnings(exchanges: NormalizedExchange[]): string[] {
+	const signingHeaders = new Set<string>();
+	const headerValues = new Map<string, string[]>();
+	let sawPersistedQuery = false;
+
+	for (const ex of exchanges) {
+		for (const [rawName, rawVal] of Object.entries(ex.requestHeaders)) {
+			const name = rawName.toLowerCase();
+			if (isKnownSigningHeader(name)) {
+				signingHeaders.add(name);
+			} else if (!STANDARD_IGNORED_ROTATION_HEADERS.has(name)) {
+				const list = headerValues.get(name) ?? [];
+				list.push(rawVal);
+				headerValues.set(name, list);
+			}
+		}
+
+		if (!sawPersistedQuery) {
+			if (hasGraphqlPersistedQueryHash(ex.requestBody)) {
+				sawPersistedQuery = true;
+			} else {
+				let extRaw = ex.queryParams.extensions;
+				if (typeof extRaw !== "string") {
+					try {
+						extRaw =
+							new URL(ex.url).searchParams.get("extensions") ?? undefined;
+					} catch {
+						// Ignore malformed URL
+					}
+				}
+				if (typeof extRaw === "string") {
+					try {
+						const parsedExt = JSON.parse(extRaw);
+						if (
+							hasGraphqlPersistedQueryHash({
+								extensions: parsedExt,
+							})
+						) {
+							sawPersistedQuery = true;
+						}
+					} catch {
+						// Ignore non-JSON extensions query param
+					}
+				}
+			}
+		}
+	}
+
+	const messages: string[] = [];
+	for (const headerName of [...signingHeaders].sort()) {
+		messages.push(
+			`Observed signing/nonce header '${headerName}' (value omitted; not baked as a static default).`,
+		);
+	}
+
+	if (exchanges.length >= 2) {
+		const rotatingHeaders: string[] = [];
+		for (const [headerName, values] of headerValues.entries()) {
+			if (values.length < 2) {
+				continue;
+			}
+			const unique = [...new Set(values)];
+			if (unique.length < 2) {
+				continue;
+			}
+			const highEntropyDistinct = unique.filter((v) => isHighEntropyToken(v));
+			if (highEntropyDistinct.length >= 2) {
+				rotatingHeaders.push(headerName);
+			}
+		}
+		for (const headerName of rotatingHeaders.sort()) {
+			messages.push(
+				`Observed rotating high-entropy header '${headerName}' across exchanges (value omitted; not baked as a static default).`,
+			);
+		}
+	}
+
+	if (sawPersistedQuery) {
+		messages.push(
+			"Observed GraphQL extensions.persistedQuery.sha256Hash (hash omitted; server may reject stale query hashes).",
+		);
+	}
+
+	return messages.slice(0, 10).map((msg) => redactString(msg).slice(0, 240));
 }
 
 function structuralPathKey(rawUrl: string): string {
@@ -535,16 +730,26 @@ export function clusterExchangesToOperations(
 			const derived = deriveResourceAndOpId(first.method, templateParts);
 			const opId = dedupeOpId(derived.opId, usedOpIds);
 			const extraction = inferExtraction(first.responseBody);
-			const queryParams: ParamSpec[] = Object.keys(first.queryParams).map(
-				(q) => ({
-					name: q,
-					location: "query",
-					required: false,
-					description: `Query parameter ${q}`,
-					schema: { type: "string" },
-				}),
+			const pathParamNames = new Set(pathParams.map((p) => p.name));
+			const queryEntries = Object.entries(first.queryParams).filter(
+				([q]) => !pathParamNames.has(q),
 			);
+			const queryParams: ParamSpec[] = queryEntries.map(([q]) => ({
+				name: q,
+				location: "query",
+				required: false,
+				description: `Query parameter ${q}`,
+				schema: { type: "string" },
+			}));
 			const params: ParamSpec[] = [...pathParams, ...queryParams];
+			const exampleArgs: Record<string, string | number | boolean> = {};
+			for (const [q, v] of queryEntries) {
+				exampleArgs[q] = v;
+			}
+			for (const [k, v] of Object.entries(capturedArgs)) {
+				exampleArgs[k] = v;
+			}
+			const warnings = detectOperationWarnings(candidates);
 			operations.push({
 				opId,
 				resource: derived.resource,
@@ -567,9 +772,10 @@ export function clusterExchangesToOperations(
 					...(first.xssiPrefix ? { xssiPrefix: first.xssiPrefix } : {}),
 				},
 				annotations: defaultAnnotations(first.method, opId),
+				...(warnings.length > 0 ? { warnings } : {}),
 				examples: [
 					{
-						args: { ...capturedArgs, ...first.queryParams },
+						args: exampleArgs,
 						expectedStatus: first.responseStatus,
 						expectedShapeHash: first.expectedShapeHash,
 					},

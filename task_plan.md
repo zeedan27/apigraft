@@ -55,7 +55,7 @@
 ### Pre-Build Audit & Slices
 
 - [x] Pre-Build Consistency Audit (strictly read-only; logged in `progress.md`)
-- [ ] **Slice 1: Additive Cycle 3 Contracts, Signed-Header Warnings & `learn`/`capture` Fixes (`B-010`–`B-012`)** (`4` code files: `src/contracts/graft-spec.ts`, `src/contracts/envelopes.ts`, `src/learn/diff-learner.ts`, `src/learn/browser-capture.ts`; SOPs: `architecture/contracts-and-storage.md`, `architecture/learn.md`; Tests: `tests/contracts-storage.test.ts`, `tests/learn.test.ts`)
+- [x] **Slice 1: Additive Cycle 3 Contracts, Signed-Header Warnings & `learn`/`capture` Fixes (`B-010`–`B-012`)** (`4` code files: `src/contracts/graft-spec.ts`, `src/contracts/envelopes.ts`, `src/learn/diff-learner.ts`, `src/learn/browser-capture.ts`; SOPs: `architecture/contracts-and-storage.md`, `architecture/learn.md`; Tests: `tests/contracts-storage.test.ts`, `tests/learn.test.ts`)
   - _Consumes:_ `architecture/schemas.md`.
   - _Produces:_ Additive `HtmlSourceKindSchema`/`HtmlSourceSpecSchema`/`HtmlSourceSpec`, `source.kind = "html-extract"`, `OperationSpec.warnings`, `CompileModeSchema`/`CompileMode`, `CompileManifest.mode`, `EvalCase.shouldNotTrigger`, `OperationSearchMatchSchema`/`OperationSearchMatch`, `OperationSearchReportSchema`/`OperationSearchReport`, observational signed/rotating-header warnings, passive `document.modelContext`/`navigator.modelContext` capture metadata observation, `BrowserCaptureResult` optional page metadata, and fixes for `B-010`–`B-012`.
   - _Interfaces / Changes:_

@@ -2,7 +2,10 @@
 
 ## 1. Single Canonical Schema Artifact (`src/contracts/`)
 
-- All domain contracts (`GraftSpec` v1.0.0, `CallRequest`, `CallEnvelope`, `GradeReport`, `EvalCase`, `EvalReport`, `SpecDiffReport`, `CompileManifest`, `VaultEnvelope`) are defined once using `zod` (`zod@4.6.7`).
+- All domain contracts (`GraftSpec` v1.0.0, `HtmlSourceSpec`, `CallRequest`, `CallEnvelope`, `OperationSearchMatch`, `OperationSearchReport`, `GradeReport`, `EvalCase`, `EvalReport`, `SpecDiffReport`, `CompileManifest`, `VaultEnvelope`) are defined once using `zod` (`zod@4.6.7`).
+- Additive Cycle 3 extensions in `src/contracts/`:
+  - `graft-spec.ts`: `source.kind` adds `"html-extract"`; exports `HtmlSourceKindSchema`/`HtmlSourceKind` (`"next-data" | "nuxt-data" | "json-ld" | "html-table"`) and `HtmlSourceSpecSchema`/`HtmlSourceSpec` (optional `selectorIndex >= 0`); `OperationSpec.extraction` adds optional `htmlSource`; `OperationSpec` adds optional `warnings` (`<= 10` pre-redacted strings, `1..240` chars each).
+  - `envelopes.ts`: exports `CompileModeSchema`/`CompileMode` (`"static" | "meta"`) and adds optional `mode` to `CompileManifestSchema`; adds optional `shouldNotTrigger: boolean` to `EvalCaseSchema`; exports `OperationSearchMatchSchema`/`OperationSearchMatch` (strict `score > 0`) and `OperationSearchReportSchema`/`OperationSearchReport` (optional non-empty `emptyReason`).
 - TypeScript types are derived exclusively via `z.infer<typeof Schema>`.
 - JSON Schemas are generated via `z.toJSONSchema(Schema)`.
 - Unknown `schemaVersion` values on persisted data fail loudly with `ApigraftError("VALIDATION_ERROR")`.
@@ -12,7 +15,7 @@
 - `ApigraftError` carries `code`, `message`, `retryable`, `nextStep`, and optional `cause`.
 - `exitCodeForError(code)` deterministically maps:
   - `OK` → `0`
-  - `RATE_LIMITED | UPSTREAM_TIMEOUT | SCHEMA_DRIFT | HEAL_FAILED | INTERNAL_ERROR` → `1`
+  - `RATE_LIMITED | UPSTREAM_TIMEOUT | SCHEMA_DRIFT | HEAL_FAILED | PLAYWRIGHT_BROWSER_MISSING | INTERNAL_ERROR` → `1`
   - `VALIDATION_ERROR | SPEC_NOT_FOUND | OP_NOT_FOUND` → `2`
   - `BREAKING_DIFF` → `3`
   - `WRITE_NOT_ALLOWED | AUTH_REQUIRED | CHALLENGE_BLOCKED | SSRF_BLOCKED | PATH_VIOLATION | BUDGET_EXCEEDED` → `4`

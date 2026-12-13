@@ -12,9 +12,12 @@ import { z } from "zod";
 import {
 	ApigraftError,
 	CallEnvelopeSchema,
+	CompileManifestSchema,
+	EvalCaseSchema,
 	EvalReportSchema,
 	exitCodeForError,
 	GradeReportSchema,
+	OperationSearchReportSchema,
 	SpecDiffReportSchema,
 	VaultEnvelopeSchema,
 } from "../src/contracts/envelopes.js";
@@ -407,5 +410,201 @@ describe("Slice 1: Canonical Contracts, Envelopes & Atomic SpecStore", () => {
 			"utf8",
 		);
 		expect(() => store.load("pet-store")).toThrowError(ApigraftError);
+	});
+
+	it("validates additive Cycle 3 html-extract, warnings, CompileManifest.mode, shouldNotTrigger, and OperationSearchReport schemas", () => {
+		const htmlSpec = makeValidSpec({
+			source: {
+				kind: "html-extract",
+				locator: "https://example.com/pricing",
+				contentHash: "sha256:0123456789abcdef",
+			},
+		});
+		const htmlOp = htmlSpec.operations[0];
+		if (htmlOp) {
+			htmlOp.extraction = {
+				rootPointer: "/props/pageProps/items",
+				compactFields: ["id", "name"],
+				htmlSource: {
+					kind: "next-data",
+					selectorIndex: 0,
+				},
+			};
+			htmlOp.warnings = [
+				"Observed signing header 'x-signature' (value omitted).",
+			];
+		}
+		expect(GraftSpecSchema.safeParse(htmlSpec).success).toBe(true);
+
+		for (const kind of [
+			"next-data",
+			"nuxt-data",
+			"json-ld",
+			"html-table",
+		] as const) {
+			const variant = makeValidSpec();
+			const op = variant.operations[0];
+			if (op) {
+				op.extraction.htmlSource = { kind };
+			}
+			expect(GraftSpecSchema.safeParse(variant).success).toBe(true);
+		}
+
+		// Reject negative/non-integer selectorIndex
+		const negIndex = makeValidSpec();
+		if (negIndex.operations[0]) {
+			negIndex.operations[0].extraction.htmlSource = {
+				kind: "html-table",
+				selectorIndex: -1,
+			};
+		}
+		expect(GraftSpecSchema.safeParse(negIndex).success).toBe(false);
+
+		const floatIndex = makeValidSpec();
+		if (floatIndex.operations[0]) {
+			floatIndex.operations[0].extraction.htmlSource = {
+				kind: "json-ld",
+				selectorIndex: 1.5,
+			};
+		}
+		expect(GraftSpecSchema.safeParse(floatIndex).success).toBe(false);
+
+		// Reject > 10 warnings, empty warning, > 240-char warning
+		const tooManyWarnings = makeValidSpec();
+		if (tooManyWarnings.operations[0]) {
+			tooManyWarnings.operations[0].warnings = Array.from(
+				{ length: 11 },
+				(_, i) => `warning ${i}`,
+			);
+		}
+		expect(GraftSpecSchema.safeParse(tooManyWarnings).success).toBe(false);
+
+		const emptyWarning = makeValidSpec();
+		if (emptyWarning.operations[0]) {
+			emptyWarning.operations[0].warnings = [""];
+		}
+		expect(GraftSpecSchema.safeParse(emptyWarning).success).toBe(false);
+
+		const longWarning = makeValidSpec();
+		if (longWarning.operations[0]) {
+			longWarning.operations[0].warnings = ["x".repeat(241)];
+		}
+		expect(GraftSpecSchema.safeParse(longWarning).success).toBe(false);
+
+		// CompileManifest.mode
+		const baseManifest = {
+			schemaVersion: 1 as const,
+			specId: "pet-store",
+			specRevision: 1,
+			target: "mcp-ts" as const,
+			outputDir: "./out",
+			generatedFiles: ["index.ts"],
+			toolCount: 3,
+			gradeScore: 100,
+		};
+		expect(
+			CompileManifestSchema.safeParse({ ...baseManifest, mode: "static" })
+				.success,
+		).toBe(true);
+		expect(
+			CompileManifestSchema.safeParse({ ...baseManifest, mode: "meta" })
+				.success,
+		).toBe(true);
+		expect(
+			CompileManifestSchema.safeParse({ ...baseManifest, mode: "dynamic" })
+				.success,
+		).toBe(false);
+
+		// EvalCase.shouldNotTrigger
+		expect(
+			EvalCaseSchema.parse({
+				id: "neg-1",
+				toolName: "__none__",
+				args: {},
+				expectOk: false,
+				expectErrorCode: "OP_NOT_FOUND",
+				naturalLanguagePrompt: "Order a pizza from Mars",
+				shouldNotTrigger: true,
+			}).shouldNotTrigger,
+		).toBe(true);
+
+		// OperationSearchReport
+		expect(
+			OperationSearchReportSchema.parse({
+				query: "pets",
+				totalIndexedOperations: 10,
+				matches: [
+					{
+						specId: "pet-store",
+						opId: "listPets",
+						resource: "pet",
+						action: "list",
+						method: "GET",
+						pathTemplate: "/pets",
+						summary: "List all pets",
+						readOnlyHint: true,
+						score: 2.34,
+					},
+				],
+			}).matches,
+		).toHaveLength(1);
+
+		expect(
+			OperationSearchReportSchema.parse({
+				query: "zzz",
+				totalIndexedOperations: 10,
+				matches: [],
+				emptyReason: "No indexed operations matched query 'zzz'.",
+			}).emptyReason,
+		).toBe("No indexed operations matched query 'zzz'.");
+
+		expect(
+			OperationSearchReportSchema.safeParse({
+				query: "pets",
+				totalIndexedOperations: 10,
+				matches: [
+					{
+						specId: "pet-store",
+						opId: "listPets",
+						resource: "pet",
+						action: "list",
+						method: "GET",
+						pathTemplate: "/pets",
+						summary: "List all pets",
+						readOnlyHint: true,
+						score: 0,
+					},
+				],
+			}).success,
+		).toBe(false);
+
+		expect(
+			OperationSearchReportSchema.safeParse({
+				query: "pets",
+				totalIndexedOperations: 10,
+				matches: [
+					{
+						specId: "pet-store",
+						opId: "listPets",
+						resource: "pet",
+						action: "list",
+						method: "GET",
+						pathTemplate: "/pets",
+						summary: "List all pets",
+						readOnlyHint: true,
+						score: -1.5,
+					},
+				],
+			}).success,
+		).toBe(false);
+
+		expect(
+			OperationSearchReportSchema.safeParse({
+				query: "zzz",
+				totalIndexedOperations: 10,
+				matches: [],
+				emptyReason: "",
+			}).success,
+		).toBe(false);
 	});
 });

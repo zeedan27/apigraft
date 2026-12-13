@@ -51,3 +51,22 @@
   - `BrowserCaptureResult` exposes optional `pageBody`, `pageStatus`, `pageHeaders`, `pageUrl`, and `modelContextTools` in Slice 1 (`src/learn/browser-capture.ts`) for Slice 2 zero-XHR HTML fallback.
   - Barrel re-exports of `src/runtime/bm25.ts` and `src/compile/openapi-export.ts` consolidate in Slice 5 (`src/index.ts`).
 - **Status:** `Consistency Audit Passed — Ready for Slice 1 (Stopped Before Slice 1 per User Request)`
+
+---
+
+## Cycle 3 — Phase 3, Slice 1: Additive Contracts, Signed-Header Warnings & `learn`/`capture` Fixes (`B-010`–`B-012`)
+
+- **Timestamp:** 2026-12-14
+- **Scope (`4` code files, `2` SOPs, `2` test files):**
+  - `src/contracts/graft-spec.ts`, `src/contracts/envelopes.ts`
+  - `src/learn/diff-learner.ts`, `src/learn/browser-capture.ts`
+  - `architecture/contracts-and-storage.md`, `architecture/learn.md`
+  - `tests/contracts-storage.test.ts`, `tests/learn.test.ts`
+- **TDD Red → Green Proof:**
+  - Red run (`pnpm vitest run tests/contracts-storage.test.ts tests/learn.test.ts`): `4 failed | 13 passed (17)` — each new test failed for the expected missing-feature reason (`html-extract`/`HtmlSourceSpec`, `export_v1_to_v2_3` mis-parameterized as `{id}`, `0` warnings emitted, `connectOverCDP` called despite blank `channel`).
+  - Green run (`pnpm run check`): exit `0` — `biome check .` (`80` files, `0` errors), `tsc --noEmit` (`0` errors), `vitest run` (`11/11` files, `73/73` tests passed), `tsup` ESM + DTS build clean.
+- **Guard the Bar & Adversarial Review (fresh read-only subagent):**
+  - Guard the Bar: `0` loosenings (protected configs untouched, zero skipped/weakened tests, zero suppressions, zero `TODO`/stubs).
+  - Review findings addressed in-slice: sanitized `pageUrl` via `sanitizeUrlAndQuery(navRes.url()).cleanUrl` (fallback `redactString`), awaited async `ctx.listTools()` / `ctx.getTools()` in `page.evaluate`, executed the real `pageFunction` in `tests/learn.test.ts` against stubbed `document.modelContext` + secret query param on `navRes.url()`, and extended GraphQL persisted-query detection to batched array payloads and URL `extensions` query params.
+  - Note for Slice 2: re-export `ObservedModelContextTool` from `src/learn/index.ts` (already in Slice 2's 5-file scope).
+- **Status:** `Slice 1 Complete — Ready for Slice 2`

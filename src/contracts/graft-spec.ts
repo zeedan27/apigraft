@@ -8,11 +8,24 @@ export const JsonSchemaObjectSchema = z.record(z.string(), z.unknown());
 export const SourceKindSchema = z.enum([
 	"web-learn",
 	"har-capture",
+	"html-extract",
 	"openapi",
 	"graphql",
 	"codebase",
 	"brief",
 ]);
+
+export const HtmlSourceKindSchema = z.enum([
+	"next-data",
+	"nuxt-data",
+	"json-ld",
+	"html-table",
+]);
+
+export const HtmlSourceSpecSchema = z.object({
+	kind: HtmlSourceKindSchema,
+	selectorIndex: z.number().int().nonnegative().optional(),
+});
 
 export const AuthKindSchema = z.enum([
 	"none",
@@ -65,6 +78,7 @@ export const OperationSpecSchema = z.object({
 		rootPointer: z.string(),
 		compactFields: z.array(z.string()),
 		xssiPrefix: z.string().optional(),
+		htmlSource: HtmlSourceSpecSchema.optional(),
 	}),
 	annotations: z.object({
 		readOnlyHint: z.boolean(),
@@ -72,6 +86,7 @@ export const OperationSpecSchema = z.object({
 		idempotentHint: z.boolean(),
 		openWorldHint: z.boolean(),
 	}),
+	warnings: z.array(z.string().min(1).max(240)).max(10).optional(),
 	examples: z.array(OperationExampleSchema),
 	healMeta: z
 		.object({
@@ -119,6 +134,8 @@ export const GraftSpecSchema = z.object({
 
 export type JsonSchemaObject = z.infer<typeof JsonSchemaObjectSchema>;
 export type SourceKind = z.infer<typeof SourceKindSchema>;
+export type HtmlSourceKind = z.infer<typeof HtmlSourceKindSchema>;
+export type HtmlSourceSpec = z.infer<typeof HtmlSourceSpecSchema>;
 export type AuthPolicy = z.infer<typeof AuthPolicySchema>;
 export type ParamSpec = z.infer<typeof ParamSpecSchema>;
 export type OperationExample = z.infer<typeof OperationExampleSchema>;
