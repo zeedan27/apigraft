@@ -33,4 +33,21 @@
   - `task_plan.md` (Cycle 3 Track A Macro Blueprint with 6 proposed vertical slices, each `<= 5` code files)
 - **Baseline Check:** `pnpm run check:fast` passed (`biome check .` 80 files, 0 warnings/errors; `tsc --noEmit` 0 errors).
 - **Clean-Room Zero-Trace Check:** Passed (`ZERO_TRACE_OK`, 0 forbidden external repo matches across all 7 rollover docs).
-- **Status:** `Gate 1 Pending User Approval (Hard Stop — Awaiting User Sign-Off Before Phase 3)`
+- **Status:** `Gate 1 Approved — Phase 2 Skipped — Entering Phase 3`
+
+---
+
+## Cycle 3 — Phase 3: Pre-Build Consistency Audit
+
+- **Timestamp:** 2026-12-13
+- **Scope:** Read-only cross-artifact check across `AGENTS.md`, `findings.md`, `architecture/schemas.md`, `architecture/decisions.md`, and expanded Cycle 3 `task_plan.md`.
+- **Findings:**
+  - `CRITICAL`: `0` (all 6 slices `<= 5` code files: `4, 5, 4, 5, 5, 4`; zero new npm dependencies; protected configs untouched; policy refusals preserved with `B-013`/`B-014` deferred, zero anti-bot/DNR/signing bypass generation, and `--api-key-env` env-only credentials; zero open `[NEEDS CLARIFICATION: ...]` tags; clean-room zero-trace discipline preserved).
+  - `HIGH`: `0` (every Cycle 3 requirement, 4 new measurable thresholds, Threat Sketch row #8, `ADR-006`, every additive schema type/field and `WHEN → THEN` contract in `architecture/schemas.md`, and promoted Backlog items `B-006`, `B-007`, `B-009`–`B-012` map to `>= 1` slice).
+  - `MEDIUM`: `0` (no unmapped slices or cross-artifact drift; field names, enum values, file paths, and CLI flags align across all law docs and `task_plan.md`).
+- **Resolved Seam Contracts:**
+  - `SupportedClientSchema`/`SupportedClient` and `ExportOpenApiOptionsSchema`/`ExportOpenApiOptions` move into `src/contracts/envelopes.ts` in Slice 5 atomically with `src/compile/install.ts` importing `SupportedClient` from `../contracts/envelopes.js` (prevents `TS2308` duplicate export collision in `src/index.ts`).
+  - `CompileOptions.mode?: "static" | "meta"` is added in Slice 3 (`src/compile/sdk-ts.ts`) with `VALIDATION_ERROR` guards on `sdk-ts`/`sdk-py` so Slice 4 stays at `5` code files.
+  - `BrowserCaptureResult` exposes optional `pageBody`, `pageStatus`, `pageHeaders`, `pageUrl`, and `modelContextTools` in Slice 1 (`src/learn/browser-capture.ts`) for Slice 2 zero-XHR HTML fallback.
+  - Barrel re-exports of `src/runtime/bm25.ts` and `src/compile/openapi-export.ts` consolidate in Slice 5 (`src/index.ts`).
+- **Status:** `Consistency Audit Passed — Ready for Slice 1 (Stopped Before Slice 1 per User Request)`
