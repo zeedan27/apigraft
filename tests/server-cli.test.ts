@@ -839,4 +839,158 @@ describe("Slice 9: Built-in MCP Server, Loopback REST/OpenAPI Server & Full CLI"
 		expect(htmlCode).toBe(0);
 		expect(JSON.parse(htmlOut).source.kind).toBe("html-extract");
 	});
+
+	it("supports CLI eval --agent with --provider-endpoint, --model, and --api-key-env", async () => {
+		const workDir = makeTempDir("apigraft-cli-s6-");
+		const stateRoot = join(workDir, "state");
+		const store = new SpecStore(stateRoot);
+		store.save({
+			schemaVersion: "1.0.0",
+			specId: "agent-eval-api",
+			name: "agent-eval-api",
+			title: "Agent Eval API",
+			description: "API for agent eval CLI test.",
+			version: "1.0.0",
+			revision: 1,
+			createdAt: "2026-12-14T00:00:00.000Z",
+			updatedAt: "2026-12-14T00:00:00.000Z",
+			source: {
+				kind: "openapi",
+				locator: "https://api.example.com/openapi.json",
+				contentHash: "sha256:0123456789abcdef0123456789abcdef",
+			},
+			baseUrl: "https://api.example.com",
+			auth: { kind: "none", authRef: null },
+			operations: [
+				{
+					opId: "listItems",
+					resource: "item",
+					action: "list",
+					summary: "List items",
+					description: "List all items in the catalog.",
+					method: "GET",
+					pathTemplate: "/items",
+					params: [],
+					extraction: { rootPointer: "", compactFields: ["id"] },
+					annotations: {
+						readOnlyHint: true,
+						destructiveHint: false,
+						idempotentHint: true,
+						openWorldHint: true,
+					},
+					examples: [],
+				},
+			],
+			toolGroups: [],
+		});
+
+		const casesPath = join(workDir, "eval_cases.json");
+		writeFileSync(
+			casesPath,
+			JSON.stringify([
+				{
+					id: "neg-1",
+					toolName: "__none__",
+					args: {},
+					expectOk: false,
+					expectErrorCode: "OP_NOT_FOUND",
+					shouldNotTrigger: true,
+					naturalLanguagePrompt: "Write a sonnet about clouds.",
+				},
+			]),
+			"utf8",
+		);
+
+		const llmServer = createServer((_req, res) => {
+			res.writeHead(200, { "content-type": "application/json" });
+			res.end(
+				JSON.stringify({
+					choices: [
+						{
+							message: {
+								content: JSON.stringify({ toolName: "__none__", args: {} }),
+							},
+						},
+					],
+				}),
+			);
+		});
+		await new Promise<void>((r) => llmServer.listen(0, "127.0.0.1", r));
+		const prevKey = process.env.APIGRAFT_TEST_AGENT_KEY;
+		process.env.APIGRAFT_TEST_AGENT_KEY = "test-agent-key-value";
+		try {
+			const addr = llmServer.address() as { port: number };
+			let out = "";
+			const code = await runCli(
+				[
+					"node",
+					"apigraft",
+					"eval",
+					"agent-eval-api",
+					casesPath,
+					"--agent",
+					"--provider-endpoint",
+					`http://127.0.0.1:${addr.port}/v1/chat/completions`,
+					"--model",
+					"mock-model",
+					"--api-key-env",
+					"APIGRAFT_TEST_AGENT_KEY",
+					"--allow-local",
+					"--state-root",
+					stateRoot,
+					"--json",
+				],
+				{
+					stdout: (s) => {
+						out += s;
+					},
+					stderr: () => {},
+				},
+			);
+			expect(code).toBe(0);
+			const parsed = JSON.parse(out) as {
+				report: { mode: string; passRate: number };
+			};
+			expect(parsed.report.mode).toBe("agent");
+			expect(parsed.report.passRate).toBe(1);
+
+			// Missing env var fails with VALIDATION_ERROR (exit 2)
+			let errMissingEnv = "";
+			const errCode = await runCli(
+				[
+					"node",
+					"apigraft",
+					"eval",
+					"agent-eval-api",
+					casesPath,
+					"--agent",
+					"--provider-endpoint",
+					`http://127.0.0.1:${addr.port}/v1/chat/completions`,
+					"--model",
+					"mock-model",
+					"--api-key-env",
+					"APIGRAFT_MISSING_ENV_XYZ_999",
+					"--allow-local",
+					"--state-root",
+					stateRoot,
+					"--json",
+				],
+				{
+					stdout: () => {},
+					stderr: (s) => {
+						errMissingEnv += s;
+					},
+				},
+			);
+			expect(errCode).toBe(2);
+			expect(JSON.parse(errMissingEnv).code).toBe("VALIDATION_ERROR");
+		} finally {
+			if (prevKey === undefined) {
+				delete process.env.APIGRAFT_TEST_AGENT_KEY;
+			} else {
+				process.env.APIGRAFT_TEST_AGENT_KEY = prevKey;
+			}
+			await new Promise<void>((r) => llmServer.close(() => r()));
+		}
+	});
 });

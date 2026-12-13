@@ -34,7 +34,7 @@ Base score is `100`, clamped to `[0, 100]`:
   - `tools.json` / `GraftSpec` JSON (converting `GraftSpec` via `graftSpecToMcpTools`, respecting `toolGroups`).
   - Local directory (`tools.json` or `/.well-known/mcp.json`).
   - HTTP(S) target via `safeFetch` (SSRF-guarded unless `allowLocal: true`).
-  - Stdio MCP server via `spawn(..., { shell: false })` with explicit `argv` array, JSON-RPC `initialize` + `tools/list`, and wall-clock/byte caps.
+  - Stdio MCP server via `spawn(..., { shell: false })` with explicit `argv` array (`apigraft grade [target] --stdio <cmd> [--stdio-arg <arg>...]`, where `[target]` is optional when `--stdio` is supplied and omitting both fails with `VALIDATION_ERROR`), JSON-RPC `initialize` + `tools/list`, and wall-clock/byte caps.
 
 ## Contract Drift Differ (`src/diff/index.ts`)
 

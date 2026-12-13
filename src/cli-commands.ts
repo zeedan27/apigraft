@@ -492,53 +492,90 @@ export function createCliProgram(
 		);
 
 	program
-		.command("grade <target>")
-		.description("Grade an MCP tools.json, GraftSpec, directory, or URL.")
+		.command("grade [target]")
+		.description(
+			"Grade an MCP tools.json, GraftSpec, directory, URL, or stdio MCP server.",
+		)
 		.option("--min-score <n>", "Minimum passing score (0-100)")
 		.option("--format <fmt>", "json|markdown|svg|shields", "json")
+		.option(
+			"--stdio <cmd>",
+			"Stdio MCP server executable command (shell: false)",
+		)
+		.option(
+			"--stdio-arg <arg>",
+			"Repeatable argument for --stdio command",
+			(val: string, prev: string[]) => [...prev, val],
+			[] as string[],
+		)
 		.option("--allow-local", "Allow loopback/private URLs")
 		.option("--json", "Emit JSON output")
-		.action(async (target: string, opts: Record<string, unknown>) => {
-			const minScore = parseIntOption(opts.minScore, "--min-score", {
-				min: 0,
-				max: 100,
-			});
-			const fmt = String(opts.format ?? "json");
-			if (
-				fmt !== "json" &&
-				fmt !== "markdown" &&
-				fmt !== "svg" &&
-				fmt !== "shields"
-			) {
-				throw new ApigraftError(
-					"VALIDATION_ERROR",
-					`Unsupported grade format '${fmt}'.`,
-					false,
-					"Use one of: json, markdown, svg, shields.",
-				);
-			}
-			const [
-				{ loadToolsFromTarget },
-				{ gradeTools },
-				{ formatGradeMarkdown, formatGradeShieldsJson, formatGradeSvgBadge },
-			] = await Promise.all([
-				import("./grade/target.js"),
-				import("./grade/rules.js"),
-				import("./grade/formatters.js"),
-			]);
-			const tools = await loadToolsFromTarget(target, {
-				allowLocal: opts.allowLocal === true,
-			});
-			const report = gradeTools(tools, { target, minScore });
-			if (fmt === "markdown") io.stdout(formatGradeMarkdown(report));
-			else if (fmt === "svg") io.stdout(formatGradeSvgBadge(report));
-			else if (fmt === "shields") io.stdout(formatGradeShieldsJson(report));
-			else io.stdout(JSON.stringify(report, null, 2));
+		.action(
+			async (target: string | undefined, opts: Record<string, unknown>) => {
+				const minScore = parseIntOption(opts.minScore, "--min-score", {
+					min: 0,
+					max: 100,
+				});
+				const fmt = String(opts.format ?? "json");
+				if (
+					fmt !== "json" &&
+					fmt !== "markdown" &&
+					fmt !== "svg" &&
+					fmt !== "shields"
+				) {
+					throw new ApigraftError(
+						"VALIDATION_ERROR",
+						`Unsupported grade format '${fmt}'.`,
+						false,
+						"Use one of: json, markdown, svg, shields.",
+					);
+				}
+				const stdioCmd = parseNonEmptyStringOption(opts.stdio, "--stdio");
+				const stdioArgs = Array.isArray(opts.stdioArg)
+					? (opts.stdioArg as string[])
+					: [];
+				if (!stdioCmd && stdioArgs.length > 0) {
+					throw new ApigraftError(
+						"VALIDATION_ERROR",
+						"--stdio-arg requires --stdio <cmd>.",
+						false,
+						"Pass --stdio <cmd> alongside --stdio-arg <arg>.",
+					);
+				}
+				const trimmedTarget = target?.trim();
+				if (!stdioCmd && !trimmedTarget) {
+					throw new ApigraftError(
+						"VALIDATION_ERROR",
+						"Missing grade target or --stdio command.",
+						false,
+						"Provide <target> (file, directory, or URL) or --stdio <cmd>.",
+					);
+				}
+				const [
+					{ loadToolsFromTarget },
+					{ gradeTools },
+					{ formatGradeMarkdown, formatGradeShieldsJson, formatGradeSvgBadge },
+				] = await Promise.all([
+					import("./grade/target.js"),
+					import("./grade/rules.js"),
+					import("./grade/formatters.js"),
+				]);
+				const targetLabel = trimmedTarget || `stdio:${stdioCmd}`;
+				const tools = await loadToolsFromTarget(trimmedTarget ?? "stdio", {
+					allowLocal: opts.allowLocal === true,
+					...(stdioCmd ? { stdioCommand: [stdioCmd, ...stdioArgs] } : {}),
+				});
+				const report = gradeTools(tools, { target: targetLabel, minScore });
+				if (fmt === "markdown") io.stdout(formatGradeMarkdown(report));
+				else if (fmt === "svg") io.stdout(formatGradeSvgBadge(report));
+				else if (fmt === "shields") io.stdout(formatGradeShieldsJson(report));
+				else io.stdout(JSON.stringify(report, null, 2));
 
-			if (!report.passedMinScore) {
-				process.exitCode = exitCodeForError("VALIDATION_ERROR");
-			}
-		});
+				if (!report.passedMinScore) {
+					process.exitCode = exitCodeForError("VALIDATION_ERROR");
+				}
+			},
+		);
 
 	program
 		.command("diff <specId>")
@@ -786,6 +823,16 @@ export function createCliProgram(
 	program
 		.command("eval <specId> <casesFile>")
 		.description("Run EvalCase assertions with optional closed-loop auto-heal.")
+		.option("--agent", "Run natural-language agent tool-selection evaluation")
+		.option(
+			"--provider-endpoint <url>",
+			"OpenAI-compatible chat completions endpoint for --agent",
+		)
+		.option("--model <model>", "Model name for --agent")
+		.option(
+			"--api-key-env <envVar>",
+			"Environment variable holding provider API key",
+		)
 		.option("--auto-heal", "Trigger heal + diff on SCHEMA_DRIFT")
 		.option("--allow-writes", "Allow mutating operations")
 		.option("--allow-local", "Allow loopback/private URLs")
@@ -797,6 +844,45 @@ export function createCliProgram(
 				casesFile: string,
 				opts: Record<string, unknown>,
 			) => {
+				const isAgent = opts.agent === true;
+				const endpoint = parseNonEmptyStringOption(
+					opts.providerEndpoint,
+					"--provider-endpoint",
+				);
+				const model = parseNonEmptyStringOption(opts.model, "--model");
+				const apiKeyEnv =
+					parseNonEmptyStringOption(opts.apiKeyEnv, "--api-key-env") ??
+					"OPENAI_API_KEY";
+
+				let apiKey: string | undefined;
+				if (isAgent) {
+					if (!endpoint || !/^https?:\/\//i.test(endpoint)) {
+						throw new ApigraftError(
+							"VALIDATION_ERROR",
+							"eval --agent requires a valid http(s) --provider-endpoint <url>.",
+							false,
+							"Pass --provider-endpoint https://.../v1/chat/completions.",
+						);
+					}
+					if (!model) {
+						throw new ApigraftError(
+							"VALIDATION_ERROR",
+							"eval --agent requires --model <model>.",
+							false,
+							"Pass --model <modelName>.",
+						);
+					}
+					apiKey = process.env[apiKeyEnv];
+					if (!apiKey) {
+						throw new ApigraftError(
+							"VALIDATION_ERROR",
+							`Environment variable '${apiKeyEnv}' is empty or missing for eval --agent.`,
+							false,
+							`Set ${apiKeyEnv} in your environment and retry.`,
+						);
+					}
+				}
+
 				const [{ resolveStateRoot }, { createRuntimeContext }, { runEval }] =
 					await Promise.all([
 						import("./storage/paths.js"),
@@ -851,13 +937,49 @@ export function createCliProgram(
 					stateRoot,
 					allowLocal: opts.allowLocal === true,
 				});
+
+				let agentOpts:
+					| {
+							mode: "agent";
+							agentProvider: ReturnType<
+								typeof import("./eval/agent.js").createHttpAgentProvider
+							>;
+							budget: InstanceType<
+								typeof import("./security/logger.js").AiBudgetGuard
+							>;
+					  }
+					| undefined;
+				if (isAgent && endpoint && model && apiKey) {
+					const [{ createHttpAgentProvider }, { AiBudgetGuard }] =
+						await Promise.all([
+							import("./eval/agent.js"),
+							import("./security/logger.js"),
+						]);
+					agentOpts = {
+						mode: "agent",
+						agentProvider: createHttpAgentProvider({
+							endpoint,
+							apiKey,
+							model,
+							allowLocal: opts.allowLocal === true,
+						}),
+						budget: new AiBudgetGuard(stateRoot),
+					};
+				}
+
 				const outcome = await runEval({
-					mode: "direct",
+					mode: agentOpts ? "agent" : "direct",
 					specId,
 					ctx,
 					cases,
 					autoHeal: opts.autoHeal === true,
 					allowWrites: opts.allowWrites === true,
+					...(agentOpts
+						? {
+								agentProvider: agentOpts.agentProvider,
+								budget: agentOpts.budget,
+							}
+						: {}),
 				});
 				io.stdout(JSON.stringify(outcome, null, 2));
 				const effectiveRate =

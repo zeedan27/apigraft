@@ -226,13 +226,30 @@ describe("Slice 7: Multi-Target SDK/MCP Compiler & Client Installer", () => {
 
 		const rawCases = JSON.parse(
 			readFileSync(join(outDir, "eval_cases.json"), "utf8"),
-		) as Array<{ expectOk: boolean; expectErrorCode?: string }>;
-		expect(rawCases.length).toBe(4);
-		for (const c of rawCases) {
+		) as Array<{
+			id: string;
+			toolName: string;
+			expectOk: boolean;
+			expectErrorCode?: string;
+			shouldNotTrigger?: boolean;
+			naturalLanguagePrompt?: string;
+		}>;
+		expect(rawCases.length).toBe(5);
+		const positiveCases = rawCases.filter((c) => !c.shouldNotTrigger);
+		const negativeCases = rawCases.filter((c) => c.shouldNotTrigger === true);
+		expect(positiveCases.length).toBe(4);
+		expect(negativeCases.length).toBe(1);
+		for (const c of positiveCases) {
 			expect(EvalCaseSchema.safeParse(c).success).toBe(true);
 			expect(c.expectOk).toBe(true);
 			expect(c.expectErrorCode).toBeUndefined();
 		}
+		const neg = negativeCases[0];
+		expect(EvalCaseSchema.safeParse(neg).success).toBe(true);
+		expect(neg?.toolName).toBe("__none__");
+		expect(neg?.expectOk).toBe(false);
+		expect(neg?.expectErrorCode).toBe("OP_NOT_FOUND");
+		expect(neg?.naturalLanguagePrompt?.trim().length).toBeGreaterThan(0);
 
 		// Execute the generated TypeScript module via tsx/vitest dynamic import
 		let capturedCookie = "";

@@ -149,3 +149,20 @@
   - Guard the Bar: `0` loosenings (protected configs untouched, zero skipped/weakened tests, zero suppressions, zero `TODO`/stubs).
   - Adversarial review verdict: `NO CRITICAL/IMPORTANT FINDINGS`; hardened `parseTomlStringArray` character scanning (for apostrophes in double-quoted args) and multi-line array bracket check in `src/compile/install.ts`, re-verified with `pnpm run check` exit `0`.
 - **Status:** `Slice 5 Complete — Ready for Slice 6`
+
+---
+
+## Cycle 3 — Phase 3, Slice 6: Negative Trigger Evals (`shouldNotTrigger`) & CLI Flags (`eval --agent` `B-006`, `grade --stdio` `B-007`)
+
+- **Timestamp:** 2026-12-14
+- **Scope (`4` code files, `3` SOPs, `4` test files):**
+  - `src/compile/sdk-ts.ts`, `src/eval/direct.ts`, `src/eval/agent.ts`, `src/cli-commands.ts`
+  - `architecture/eval-and-mock.md`, `architecture/grade-and-diff.md`, `architecture/server-and-cli.md`
+  - `tests/compile-install.test.ts`, `tests/eval-mock.test.ts`, `tests/grade-diff.test.ts`, `tests/server-cli.test.ts`
+- **TDD Red → Green Proof:**
+  - Red run (`pnpm vitest run tests/compile-install.test.ts tests/eval-mock.test.ts tests/grade-diff.test.ts tests/server-cli.test.ts`): `4` new/updated tests failed for the expected missing-feature reasons (`eval_cases.json` had `4` instead of `5` cases, `runAgentEval` failed on `"__none__"`, `grade --stdio` exited `2`, `eval --agent` exited `2`).
+  - Green run (`pnpm run check`): exit `0` — `biome check .` (`83` files, `0` warnings, `0` errors), `tsc --noEmit` (`0` errors), `vitest run` (`11/11` files, `89/89` tests passed, including `shouldNotTrigger` direct + agent zero-invoke assertions, live `grade --stdio` Node JSON-RPC server, and live `eval --agent` loopback mock endpoint), `tsup` ESM + DTS build clean.
+- **Guard the Bar & Adversarial Review (fresh read-only subagent):**
+  - Guard the Bar: `0` loosenings (protected configs untouched, zero skipped/weakened tests, zero suppressions, zero `TODO`/stubs).
+  - Adversarial review verdict: `NO CRITICAL/IMPORTANT FINDINGS`.
+- **Status:** `Batch 3 Complete (Slices 5–6) — Stopped at Slice-Batch Checkpoint (Next: Pre-Checkpoint Convergence Audit)`

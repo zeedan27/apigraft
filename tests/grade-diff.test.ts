@@ -3,6 +3,7 @@ import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { runCli } from "../src/cli-commands.js";
 import {
 	ApigraftError,
 	GradeReportSchema,
@@ -574,5 +575,77 @@ process.stdin.on("data", () => {
 				timeoutMs: 3_000,
 			}),
 		).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+	});
+
+	it("grades a live stdio MCP server via CLI grade --stdio and rejects missing target+stdio", async () => {
+		const dir = makeTempDir("apigraft-stdio-");
+		const scriptPath = join(dir, "stdio-mcp.cjs");
+		writeFileSync(
+			scriptPath,
+			[
+				'process.stdin.setEncoding("utf8");',
+				'let buf = "";',
+				'process.stdin.on("data", (c) => {',
+				"  buf += c;",
+				'  for (const line of buf.split("\\n")) {',
+				"    if (!line.trim()) continue;",
+				"    const msg = JSON.parse(line);",
+				"    if (msg.id === 2) {",
+				'      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: 2, result: { tools: [{ name: "ping_api", description: "Ping the remote API health endpoint.", inputSchema: { type: "object", properties: {} }, annotations: { readOnlyHint: true } }] } }) + "\\n");',
+				"      process.exit(0);",
+				"    }",
+				"  }",
+				"});",
+			].join("\n"),
+			"utf8",
+		);
+
+		let out = "";
+		const code = await runCli(
+			[
+				"node",
+				"apigraft",
+				"grade",
+				"--stdio",
+				process.execPath,
+				"--stdio-arg",
+				scriptPath,
+				"--format",
+				"json",
+			],
+			{
+				stdout: (s) => {
+					out += s;
+				},
+				stderr: () => {},
+			},
+		);
+		expect(code).toBe(0);
+		const report = JSON.parse(out) as { toolCount: number; score: number };
+		expect(report.toolCount).toBe(1);
+		expect(report.score).toBeGreaterThanOrEqual(90);
+
+		let missingErr = "";
+		const missingCode = await runCli(["node", "apigraft", "grade", "--json"], {
+			stdout: () => {},
+			stderr: (s) => {
+				missingErr += s;
+			},
+		});
+		expect(missingCode).toBe(2);
+		expect(JSON.parse(missingErr).code).toBe("VALIDATION_ERROR");
+
+		let orphanArgErr = "";
+		const orphanArgCode = await runCli(
+			["node", "apigraft", "grade", "--stdio-arg", "foo", "--json"],
+			{
+				stdout: () => {},
+				stderr: (s) => {
+					orphanArgErr += s;
+				},
+			},
+		);
+		expect(orphanArgCode).toBe(2);
+		expect(JSON.parse(orphanArgErr).code).toBe("VALIDATION_ERROR");
 	});
 });

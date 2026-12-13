@@ -401,6 +401,19 @@ export function generateEvalCases(
 		});
 		cases.push(evalCase);
 	}
+	if (spec.operations.length > 0) {
+		cases.push(
+			EvalCaseSchema.parse({
+				id: "eval_should_not_trigger_out_of_scope",
+				toolName: "__none__",
+				args: {},
+				expectOk: false,
+				expectErrorCode: "OP_NOT_FOUND",
+				shouldNotTrigger: true,
+				naturalLanguagePrompt: `Unrelated request outside ${spec.title}: translate a poem into French without calling any API tool.`,
+			}),
+		);
+	}
 	return cases;
 }
 

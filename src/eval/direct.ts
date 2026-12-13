@@ -180,6 +180,32 @@ export function evaluateCallEnvelope(
 	envelope: CallEnvelope,
 	latencyMs: number,
 ): DirectEvalItemResult {
+	if (evalCase.shouldNotTrigger) {
+		const expectedCode = evalCase.expectErrorCode ?? "OP_NOT_FOUND";
+		if (envelope.ok) {
+			return {
+				caseId: evalCase.id,
+				passed: false,
+				latencyMs,
+				error:
+					"Expected shouldNotTrigger case not to succeed, but call succeeded.",
+			};
+		}
+		if (envelope.code !== expectedCode) {
+			return {
+				caseId: evalCase.id,
+				passed: false,
+				latencyMs,
+				error: `Expected error code '${expectedCode}' for shouldNotTrigger case, got '${envelope.code}'.`,
+			};
+		}
+		return {
+			caseId: evalCase.id,
+			passed: true,
+			latencyMs,
+		};
+	}
+
 	if (evalCase.expectOk) {
 		if (!envelope.ok) {
 			return {
@@ -259,7 +285,28 @@ export async function runDirectEval(
 			results.push(item);
 		} catch (err) {
 			const latencyMs = Date.now() - startedAt;
-			if (
+			if (evalCase.shouldNotTrigger) {
+				const expectedCode = evalCase.expectErrorCode ?? "OP_NOT_FOUND";
+				if (err instanceof ApigraftError && err.code === expectedCode) {
+					results.push({
+						caseId: evalCase.id,
+						passed: true,
+						latencyMs,
+					});
+				} else {
+					results.push({
+						caseId: evalCase.id,
+						passed: false,
+						latencyMs,
+						error:
+							err instanceof ApigraftError
+								? `Expected error code '${expectedCode}' for shouldNotTrigger case, got '${err.code}'.`
+								: err instanceof Error
+									? err.message
+									: String(err),
+					});
+				}
+			} else if (
 				!evalCase.expectOk &&
 				err instanceof ApigraftError &&
 				(!evalCase.expectErrorCode || err.code === evalCase.expectErrorCode)

@@ -8,8 +8,8 @@ import {
 	SpecDiffReportSchema,
 } from "../src/contracts/envelopes.js";
 import type { GraftSpec } from "../src/contracts/graft-spec.js";
-import { createHttpAgentProvider } from "../src/eval/agent.js";
-import { evaluateJsonPath } from "../src/eval/direct.js";
+import { createHttpAgentProvider, runAgentEval } from "../src/eval/agent.js";
+import { evaluateJsonPath, runDirectEval } from "../src/eval/direct.js";
 import { runEval } from "../src/eval/index.js";
 import { startMockServer } from "../src/mock/server.js";
 import { createRuntimeContext } from "../src/runtime/executor.js";
@@ -482,5 +482,116 @@ describe("Slice 8: Live Eval + Closed-Loop Auto-Heal & Offline Mock Sandbox", ()
 		} finally {
 			await mock.close();
 		}
+	});
+
+	it("evaluates shouldNotTrigger negative-routing cases in direct and agent modes without invoking real tools", async () => {
+		const negCase = {
+			id: "neg-1",
+			toolName: "__none__",
+			args: {},
+			expectOk: false,
+			expectErrorCode: "OP_NOT_FOUND" as const,
+			shouldNotTrigger: true,
+			naturalLanguagePrompt: "Translate this haiku into French.",
+		};
+
+		// Direct mode: passes on OP_NOT_FOUND
+		const directPass = await runDirectEval([negCase], async () => ({
+			schemaVersion: 1,
+			ok: false,
+			status: "error",
+			code: "OP_NOT_FOUND",
+			tier: null,
+			opId: "__none__",
+			specRevision: 1,
+			latencyMs: 1,
+			truncated: false,
+			cursorId: null,
+			changes: null,
+			heal: null,
+			data: null,
+			error: {
+				code: "OP_NOT_FOUND",
+				message: "Not found",
+				retryable: false,
+				nextStep: "Stop",
+			},
+		}));
+		expect(directPass.passRate).toBe(1);
+
+		// Direct mode: fails if call succeeds or returns a different error code
+		const directFailWrongCode = await runDirectEval([negCase], async () => ({
+			schemaVersion: 1,
+			ok: false,
+			status: "error",
+			code: "INTERNAL_ERROR",
+			tier: null,
+			opId: "__none__",
+			specRevision: 1,
+			latencyMs: 1,
+			truncated: false,
+			cursorId: null,
+			changes: null,
+			heal: null,
+			data: null,
+			error: {
+				code: "INTERNAL_ERROR",
+				message: "Wrong code",
+				retryable: false,
+				nextStep: "Stop",
+			},
+		}));
+		expect(directFailWrongCode.passRate).toBe(0);
+
+		const tools = [
+			{
+				name: "list_items",
+				description: "List items from the catalog.",
+				inputSchema: { type: "object", properties: {} },
+			},
+		];
+
+		// Agent mode: passes when model selects "__none__" with zero invoke() calls
+		let invokeCountPass = 0;
+		const agentPass = await runAgentEval(
+			[negCase],
+			tools,
+			async () => {
+				invokeCountPass++;
+				throw new Error("Should not invoke");
+			},
+			async () => ({
+				toolName: "__none__",
+				args: {},
+				provider: "test",
+				model: "mock-1",
+				costUsd: 0.001,
+			}),
+			new AiBudgetGuard(makeTempDir()),
+		);
+		expect(agentPass.passRate).toBe(1);
+		expect(invokeCountPass).toBe(0);
+
+		// Agent mode: fails when model selects a real tool, with zero invoke() calls
+		let invokeCountFail = 0;
+		const agentFail = await runAgentEval(
+			[negCase],
+			tools,
+			async () => {
+				invokeCountFail++;
+				throw new Error("Should not invoke");
+			},
+			async () => ({
+				toolName: "list_items",
+				args: {},
+				provider: "test",
+				model: "mock-1",
+				costUsd: 0.001,
+			}),
+			new AiBudgetGuard(makeTempDir()),
+		);
+		expect(agentFail.passRate).toBe(0);
+		expect(agentFail.results[0]?.error).toContain("__none__");
+		expect(invokeCountFail).toBe(0);
 	});
 });
