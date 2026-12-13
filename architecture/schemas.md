@@ -150,24 +150,25 @@ export interface CallEnvelope<T = unknown> {
 
 ### Standardized Error Codes & CLI Exit Codes
 
-| Error Code          | Meaning                                                                  | Retryable                         | CLI Exit Code |
-| ------------------- | ------------------------------------------------------------------------ | --------------------------------- | ------------- |
-| `OK`                | Execution succeeded                                                      | `false`                           | `0`           |
-| `VALIDATION_ERROR`  | Invalid arguments, brief, or spec input                                  | `false`                           | `2`           |
-| `SPEC_NOT_FOUND`    | Unknown `specId`                                                         | `false`                           | `2`           |
-| `OP_NOT_FOUND`      | Unknown `opId`                                                           | `false`                           | `2`           |
-| `WRITE_NOT_ALLOWED` | Mutating op called without `--allow-writes`                              | `false`                           | `4`           |
-| `AUTH_REQUIRED`     | Missing/expired session or vault credentials                             | `false`                           | `4`           |
-| `CHALLENGE_BLOCKED` | Anti-bot, CAPTCHA, or login wall encountered (hard stop)                 | `false`                           | `4`           |
-| `SSRF_BLOCKED`      | Target IP resolves to blocked private/loopback/metadata range            | `false`                           | `4`           |
-| `PATH_VIOLATION`    | Unsafe path traversal, symlink escape, or reserved filename              | `false`                           | `4`           |
-| `RATE_LIMITED`      | Upstream HTTP 429 or local outbound/inbound limiter                      | `true`                            | `1`           |
-| `UPSTREAM_TIMEOUT`  | Remote call timed out (`unknown` outcome; never auto-retried for writes) | `false` (writes) / `true` (reads) | `1`           |
-| `SCHEMA_DRIFT`      | Upstream response shape diverged from `GraftSpec`                        | `true`                            | `1`           |
-| `HEAL_FAILED`       | Tier 2 & Tier 3 self-healing could not restore valid operation           | `false`                           | `1`           |
-| `BUDGET_EXCEEDED`   | Per-run or 24h rolling AI spend/step cap reached                         | `false`                           | `4`           |
-| `BREAKING_DIFF`     | `diff --fail-on-breaking` detected breaking contract changes             | `false`                           | `3`           |
-| `INTERNAL_ERROR`    | Unexpected local runtime failure                                         | `false`                           | `1`           |
+| Error Code                   | Meaning                                                                                   | Retryable                         | CLI Exit Code |
+| ---------------------------- | ----------------------------------------------------------------------------------------- | --------------------------------- | ------------- |
+| `OK`                         | Execution succeeded                                                                       | `false`                           | `0`           |
+| `VALIDATION_ERROR`           | Invalid arguments, brief, or spec input                                                   | `false`                           | `2`           |
+| `SPEC_NOT_FOUND`             | Unknown `specId`                                                                          | `false`                           | `2`           |
+| `OP_NOT_FOUND`               | Unknown `opId`                                                                            | `false`                           | `2`           |
+| `WRITE_NOT_ALLOWED`          | Mutating op called without `--allow-writes`                                               | `false`                           | `4`           |
+| `AUTH_REQUIRED`              | Missing/expired session or vault credentials                                              | `false`                           | `4`           |
+| `CHALLENGE_BLOCKED`          | Anti-bot, CAPTCHA, or login wall encountered (hard stop)                                  | `false`                           | `4`           |
+| `SSRF_BLOCKED`               | Target IP resolves to blocked private/loopback/metadata range                             | `false`                           | `4`           |
+| `PATH_VIOLATION`             | Unsafe path traversal, symlink escape, or reserved filename                               | `false`                           | `4`           |
+| `RATE_LIMITED`               | Upstream HTTP 429 or local outbound/inbound limiter                                       | `true`                            | `1`           |
+| `UPSTREAM_TIMEOUT`           | Remote call timed out (`unknown` outcome; never auto-retried for writes)                  | `false` (writes) / `true` (reads) | `1`           |
+| `SCHEMA_DRIFT`               | Upstream response shape diverged from `GraftSpec`                                         | `true`                            | `1`           |
+| `HEAL_FAILED`                | Tier 2 & Tier 3 self-healing could not restore valid operation                            | `false`                           | `1`           |
+| `BUDGET_EXCEEDED`            | Per-run or 24h rolling AI spend/step cap reached                                          | `false`                           | `4`           |
+| `BREAKING_DIFF`              | `diff --fail-on-breaking` detected breaking contract changes                              | `false`                           | `3`           |
+| `PLAYWRIGHT_BROWSER_MISSING` | `playwright-core` or local Chromium/Chrome/Edge executable unavailable for browser launch | `false`                           | `1`           |
+| `INTERNAL_ERROR`             | Unexpected local runtime failure                                                          | `false`                           | `1`           |
 
 ---
 
@@ -315,5 +316,6 @@ export interface VaultEnvelope {
    - `WHEN` an upstream site returns an anti-bot challenge or login wall during `learn`, `capture`, `call`, or `heal` `→ THEN` halt immediately with `CHALLENGE_BLOCKED` or `AUTH_REQUIRED` (exit code `4`) without attempting circumvention.
    - `WHEN` a remote fetch or redirect resolves to loopback/private/link-local/metadata IP without CLI `--allow-local` `→ THEN` abort before socket data transfer with `SSRF_BLOCKED` and strip `Authorization` on any cross-origin redirect.
    - `WHEN` `eval --auto-heal` fails on a web-derived spec due to `SCHEMA_DRIFT` `→ THEN` invoke `heal`, generate a `SpecDiffReport`, and re-run `eval` once, reporting both pre-heal and post-heal pass rates.
+   - `WHEN` `capture` or Tier 3 `heal` launches a local browser without `--cdp` and Playwright's bundled Chromium binary (plus headless system `msedge`/`chrome` fallback when no explicit `--channel` was specified) is unavailable `→ THEN` fail loudly with `PLAYWRIGHT_BROWSER_MISSING` (exit code `1`) and actionable `npx playwright install chromium`, `--channel`, or `--cdp` instructions.
    - **Invariant 1:** Zero raw secrets, cookies, or API keys ever appear in `GraftSpec`, `GradeReport`, `CompileManifest`, `SKILL.md`, or `runtime.jsonl`.
    - **Invariant 2:** Every compiled file path resolves strictly within the validated `outputDir` after symlink resolution and Windows reserved-name checks.
