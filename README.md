@@ -14,14 +14,14 @@
 
 - **Zero-LLM Discovery & Ingestion (`ingest`, `learn`, `capture`):**
   - Deterministically ingest OpenAPI 3.0/3.1, Swagger 2.0, GraphQL SDL, `brief.yaml`, and TypeScript/Python backend routes (Express, Fastify, Hono, Next.js App Router, FastAPI, Flask).
-  - Learn parameterized operations from HAR 1.2 archives (`2+` learning examples + `1` held-out verification example) or live browser/Chrome/Edge `--cdp` traffic via lazy `playwright-core`.
+  - Learn parameterized operations from HAR 1.2 archives (`2+` learning examples + `1` held-out verification example, plus single-sample ID-like path parameterization) or live browser traffic via lazy `playwright-core` with `--channel <channel>` (automatic headless `msedge` → `chrome` fallback when Chromium is missing) or Chrome/Edge `--cdp`.
 - **Tiered Self-Healing Runtime (`call`, `result`, `heal`, `serve`, `mcp`):**
   - **Tier 1:** Plain HTTP `fetch` (`<= 15s` timeout, `10 MB` cap).
   - **Tier 2:** Browserless rescan on endpoint/shape drift.
   - **Tier 3:** Lazy Playwright/CDP recapture with atomic `GraftSpec` revision promotion.
   - Agent ergonomics: `--fields` projection, `32 KB` payload cap with local `result <cursorId>` continuation, `--changes` snapshot diffing, built-in `apigraft mcp` (`100/100` `A+` self-grade), and loopback `apigraft serve` (`127.0.0.1` REST + OpenAPI 3.1).
 - **Multi-Target Compiler & Client Installer (`compile`, `install`):**
-  - Emits standalone `sdk-ts`, `sdk-py` (`httpx` + `pydantic`), `mcp-ts` (`@modelcontextprotocol/sdk`), and `mcp-py` (`FastMCP`) packages with CRUD resource grouping, `SKILL.md`, `/.well-known/mcp.json`, and `eval_cases.json`.
+  - Emits standalone `sdk-ts` (browser/WebExtension MV3-safe and Biome/`tsc`-clean, with observational CORS/`Origin`/`Referer` notes in `SKILL.md` for web/HAR specs), `sdk-py` (`httpx` + `pydantic`), `mcp-ts` (`@modelcontextprotocol/sdk`), and `mcp-py` (`FastMCP`) packages with CRUD resource grouping, `SKILL.md`, `/.well-known/mcp.json`, and `eval_cases.json`.
   - Idempotent client config installation (`claude-code`, `claude-desktop`, `cursor`, `vscode`) with `.bak` backups.
 - **Deterministic Quality, Drift & Offline Testing (`grade`, `diff`, `eval`, `mock`):**
   - 16-rule deterministic MCP grader (`G01`–`G16`) with JSON, Markdown, SVG badge, and Shields.io outputs (`--min-score`).
@@ -66,7 +66,7 @@ node dist/cli.js diff my-api --from 1 --to 2 --fail-on-breaking
 | --------------------------- | --------------------------------------------------------------------------------------------- |
 | `ingest <source>`           | Ingest OpenAPI, Swagger, GraphQL SDL, `brief.yaml`, or codebase routes                        |
 | `learn <harFile>`           | Learn a `GraftSpec` from a HAR 1.2 archive                                                    |
-| `capture <url>`             | Capture live browser traffic via Playwright or `--cdp`                                        |
+| `capture <url>`             | Capture live browser traffic via Playwright (`--channel`) or `--cdp`                          |
 | `call <specId> <opId>`      | Execute an operation via the tiered self-healing runtime                                      |
 | `result <cursorId>`         | Read a truncated response from the local cursor store                                         |
 | `heal <specId> <opId>`      | Self-heal a drifted read-only operation                                                       |
@@ -83,7 +83,7 @@ node dist/cli.js diff my-api --from 1 --to 2 --fail-on-breaking
 ### Exit Codes
 
 - `0`: OK
-- `1`: Runtime, upstream, or internal error (`RATE_LIMITED`, `UPSTREAM_TIMEOUT`, `SCHEMA_DRIFT`, `HEAL_FAILED`, `INTERNAL_ERROR`)
+- `1`: Runtime, upstream, or internal error (`RATE_LIMITED`, `UPSTREAM_TIMEOUT`, `SCHEMA_DRIFT`, `HEAL_FAILED`, `PLAYWRIGHT_BROWSER_MISSING`, `INTERNAL_ERROR`)
 - `2`: Validation, missing spec/operation, or CLI usage error (`VALIDATION_ERROR`, `SPEC_NOT_FOUND`, `OP_NOT_FOUND`)
 - `3`: Breaking contract diff detected (`BREAKING_DIFF` with `--fail-on-breaking`)
 - `4`: Policy or security block (`WRITE_NOT_ALLOWED`, `AUTH_REQUIRED`, `CHALLENGE_BLOCKED`, `SSRF_BLOCKED`, `PATH_VIOLATION`, `BUDGET_EXCEEDED`)
