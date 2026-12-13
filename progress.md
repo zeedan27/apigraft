@@ -194,3 +194,23 @@
   - Guard the Bar: `0` loosenings (protected configs and lockfile untouched, zero skipped tests, zero suppressions, zero `TODO`/stubs).
   - Adversarial review verdict: `No findings survived refutation.`
 - **Status:** `Converged — Phase 3 Complete (Stopped at Phase 3 Checkpoint; Next: Phase 4 Polish)`
+
+---
+
+## Cycle 3 — Phase 4: Polish (Headless CLI, Shipped Skill, README & Compiled CLI Smoke)
+
+- **Timestamp:** 2026-12-14
+- **Docs Updated:**
+  - `skills/apigraft/SKILL.md`: cleaned YAML frontmatter and updated Quick Workflow for HTML extraction (`ingest --format html`, zero-XHR `capture` fallback), `call`/`heal` HTML support, `export` (OpenAPI 3.1.0), `compile --mode <static|meta>`, 8-client `install`, `grade --stdio`, `eval --agent` / `shouldNotTrigger`, and `apigraft mcp` (`manage_specs(action="search")`).
+  - `README.md`: updated Features and CLI Commands table for all Cycle 3 capabilities and flags (clean-room zero-trace preserved).
+- **Canonical Check & Self-Grade Proof:**
+  - `pnpm run check`: exit `0` — `biome check .` (`83` files, `0` warnings/errors), `tsc --noEmit` (`0` errors), `vitest run` (`11/11` files, `90/90` tests passed), `tsup` ESM + DTS build clean.
+  - Built-in MCP self-grade (`BUILTIN_MCP_TOOLS`): `100/100` (`A+`, `0` findings).
+- **Compiled CLI (`node dist/cli.js`) 6-Flow End-to-End Smoke Proof (self-cleaned `.tmp/phase4-smoke-*`):**
+  1. `ingest --format html` (`__NEXT_DATA__`): `sourceKind = "html-extract"` (exit `0`).
+  2. `export smoke-html --format yaml`: `1,156` bytes valid `openapi: 3.1.0` (exit `0`).
+  3. `compile smoke-html --target mcp-ts --mode meta --min-score 95`: `mode = "meta"`, `toolCount = 3`, `gradeScore = 100` (exit `0`).
+  4. `install codex smoke-html`: first run `changed = true`, second run `changed = false` (idempotent TOML `.bak` install, exit `0`).
+  5. `grade --stdio`: `score = 100` against live stdio JSON-RPC MCP server (exit `0`).
+  6. `eval smoke-html` (`shouldNotTrigger: true`, `toolName: "__none__"`): `passRate = 1` (exit `0`).
+- **Status:** `Phase 4 Complete — Stopped at Phase 4 Checkpoint (Next: Phase 5 Gate 2)`

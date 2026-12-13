@@ -128,10 +128,10 @@
 
 ## Phase 4: P — Polish (Headless CLI, Shipped Skill, Generated `SKILL.md` & MCP Self-Grade)
 
-- [ ] Update `skills/apigraft/SKILL.md` and `README.md` for Cycle 3 commands, flags, HTML extraction, meta-MCP mode, OpenAPI export, and 8-client installer
-- [ ] Run compiled CLI (`node dist/cli.js`) end-to-end smoke across `ingest` (HTML), `export`, `compile --mode meta`, `install`, `grade --stdio`, and `eval`
-- [ ] Verify built-in MCP self-grade `>= 95/100` (`A+`) and full `pnpm run check` pass
-- [ ] Flush Phase 4 proof in `progress.md`, update `AGENTS.md`, commit, and stop at Phase 4 Checkpoint
+- [x] Update `skills/apigraft/SKILL.md` and `README.md` for Cycle 3 commands, flags, HTML extraction, meta-MCP mode, OpenAPI export, and 8-client installer
+- [x] Run compiled CLI (`node dist/cli.js`) end-to-end smoke across `ingest` (HTML), `export`, `compile --mode meta`, `install`, `grade --stdio`, and `eval`
+- [x] Verify built-in MCP self-grade `>= 95/100` (`A+`) and full `pnpm run check` pass
+- [x] Flush Phase 4 proof in `progress.md`, update `AGENTS.md`, commit, and stop at Phase 4 Checkpoint
 
 ---
 
