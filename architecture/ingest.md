@@ -21,6 +21,10 @@ Deterministically convert static API specifications, declarative briefs, and bac
    - Walks a local directory deterministically (skipping `node_modules`, `.git`, `dist`, `__pycache__`, `.venv`, `.tmp`) with `--include`/`--exclude` glob scoping.
    - Extracts routes from Express/Fastify/Hono (`app.get(...)`, `router.post(...)`), Next.js App Router (`app/**/route.{ts,js,mts,mjs}`), FastAPI (`@router.get(...)`, `@app.delete(...)`), and Flask (`@app.route(..., methods=[...])`).
    - Normalizes `:id`, `<type:id>`, `[id]`, and `[...slug]` path parameters into `{id}` / `{slug}` with required `ParamSpec` entries.
+5. **SSR & Embedded HTML (`src/ingest/html.ts`):**
+   - Zero-dependency linear `O(N)` extraction of embedded `<script id="__NEXT_DATA__">` (`next-data`), `<script id="__NUXT_DATA__">` (`nuxt-data`), `<script type="application/ld+json">` (`json-ld`), and semantic `<table>` (`html-table` → array of row objects) into `source.kind = "html-extract"` operations with `extraction.htmlSource`.
+   - Enforces the `10 MB` input cap, inert JSON/text parsing (never `eval`/`vm`), Redaction Firewall (`redactValue`/`assertNoSecretsInSpec`), `CHALLENGE_BLOCKED`/`AUTH_REQUIRED` hard stops via `detectChallengeOrAuthWall` (exit code `4`), and fails loudly with `VALIDATION_ERROR` (exit code `2`) when zero structured blocks exist.
+   - `ingestSource` auto-detects `.html`/`.htm` local files and remote `text/html` / `application/xhtml+xml` HTTP responses (routing HTML responses through `ingestHtml` before generic `!res.ok` errors so `403`/`401` challenge/login walls surface their exact error code).
 
 ## Normalization & Grouping Rules
 

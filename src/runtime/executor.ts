@@ -7,6 +7,7 @@ import {
 	CallRequestSchema,
 } from "../contracts/envelopes.js";
 import type { GraftSpec, OperationSpec } from "../contracts/graft-spec.js";
+import { extractHtmlBlockBySource } from "../ingest/html.js";
 import {
 	type BrowserLoader,
 	detectChallengeOrAuthWall,
@@ -137,7 +138,9 @@ function buildTargetUrlAndHeaders(
 	let path = op.pathTemplate;
 	const urlObj = new URL(spec.baseUrl);
 	const headers: Record<string, string> = {
-		accept: "application/json",
+		accept: op.extraction.htmlSource
+			? "text/html,application/xhtml+xml"
+			: "application/json",
 		...authHeaders,
 	};
 
@@ -408,7 +411,20 @@ export async function executeCall(
 		} else {
 			let parsedBody: unknown;
 			try {
-				parsedBody = parseUpstreamJson(bodyText, op.extraction.xssiPrefix);
+				if (op.extraction.htmlSource) {
+					const htmlData = extractHtmlBlockBySource(
+						bodyText,
+						op.extraction.htmlSource,
+					);
+					if (htmlData === undefined) {
+						throw new Error(
+							`HTML block ${op.extraction.htmlSource.kind}[${op.extraction.htmlSource.selectorIndex ?? 0}] not found`,
+						);
+					}
+					parsedBody = htmlData;
+				} else {
+					parsedBody = parseUpstreamJson(bodyText, op.extraction.xssiPrefix);
+				}
 			} catch (parseErr) {
 				if (op.annotations.readOnlyHint && (req.maxTier ?? 3) >= 2) {
 					healMeta = {
@@ -442,7 +458,9 @@ export async function executeCall(
 				} else {
 					throw new ApigraftError(
 						"SCHEMA_DRIFT",
-						`Upstream response for '${op.opId}' was not valid JSON.`,
+						op.extraction.htmlSource
+							? `Expected HTML structured block '${op.extraction.htmlSource.kind}' was missing for '${op.opId}'.`
+							: `Upstream response for '${op.opId}' was not valid JSON.`,
 						false,
 						"Verify upstream response format or run 'apigraft heal'.",
 						{ cause: parseErr },

@@ -1,6 +1,7 @@
 import { ApigraftError } from "../contracts/envelopes.js";
 import { type GraftSpec, GraftSpecSchema } from "../contracts/graft-spec.js";
-import { assertNoSecretsInSpec } from "../security/redaction.js";
+import { ingestHtml } from "../ingest/html.js";
+import { assertNoSecretsInSpec, redactString } from "../security/redaction.js";
 import {
 	type CaptureBrowserOptions,
 	captureBrowserTraffic,
@@ -53,17 +54,52 @@ export async function captureAndLearn(
 	options: LearnOptions & CaptureBrowserOptions = {},
 ): Promise<GraftSpec> {
 	const captured = await captureBrowserTraffic(targetUrl, options);
-	const spec = learnSpecFromExchanges(
-		captured.exchanges,
-		"web-learn",
-		JSON.stringify(captured.exchanges),
-		{
-			...options,
+	const isOkStatus =
+		captured.pageStatus === undefined ||
+		(captured.pageStatus >= 200 && captured.pageStatus < 300);
+
+	let spec: GraftSpec;
+	if (captured.exchanges.length === 0 && captured.pageBody && isOkStatus) {
+		spec = ingestHtml(captured.pageBody, {
+			specId: options.specId,
+			name: options.name,
 			baseUrl: options.baseUrl ?? captured.baseUrl,
 			auth: options.auth ?? captured.authPolicy,
-			locator: options.locator ?? targetUrl,
-		},
-	);
+			locator: options.locator ?? captured.pageUrl ?? targetUrl,
+			responseStatus: captured.pageStatus,
+			responseHeaders: captured.pageHeaders,
+			responseUrl: captured.pageUrl ?? targetUrl,
+		});
+		if (
+			captured.modelContextTools &&
+			captured.modelContextTools.length > 0 &&
+			spec.operations[0]
+		) {
+			const toolNames = captured.modelContextTools
+				.map((t) => t.name)
+				.slice(0, 8)
+				.join(", ");
+			const warning = redactString(
+				`Observed page modelContext tool(s): ${toolNames} (passive metadata only).`,
+			).slice(0, 240);
+			const existing = spec.operations[0].warnings ?? [];
+			if (existing.length < 10) {
+				spec.operations[0].warnings = [...existing, warning];
+			}
+		}
+	} else {
+		spec = learnSpecFromExchanges(
+			captured.exchanges,
+			"web-learn",
+			JSON.stringify(captured.exchanges),
+			{
+				...options,
+				baseUrl: options.baseUrl ?? captured.baseUrl,
+				auth: options.auth ?? captured.authPolicy,
+				locator: options.locator ?? targetUrl,
+			},
+		);
+	}
 	return finalizeLearnedSpec(spec, options);
 }
 
@@ -79,6 +115,7 @@ export {
 	type CaptureBrowserOptions,
 	captureBrowserTraffic,
 	detectChallengeOrAuthWall,
+	type ObservedModelContextTool,
 	type PlaywrightLike,
 } from "./browser-capture.js";
 export {

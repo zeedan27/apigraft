@@ -9,12 +9,14 @@ import {
 	SPEC_ID_REGEX,
 	type ToolGroupSpec,
 } from "../contracts/graft-spec.js";
+import { detectChallengeOrAuthWall } from "../learn/browser-capture.js";
 import { assertNoSecretsInSpec, redactString } from "../security/redaction.js";
 import { type DnsLookupFn, safeFetch } from "../security/ssrf.js";
 import type { SpecStore } from "../storage/spec-store.js";
 import { ingestBrief } from "./brief.js";
 import { ingestCodebase } from "./codebase.js";
 import { ingestGraphql } from "./graphql.js";
+import { ingestHtml } from "./html.js";
 import { ingestOpenApi } from "./openapi.js";
 
 export interface IngestOptions {
@@ -271,14 +273,22 @@ export function finalizeIngestedSpec(
 function detectFormatFromContent(
 	content: string,
 	sourceHint: string,
-): "openapi" | "graphql" | "brief" {
+	contentType?: string,
+): "openapi" | "graphql" | "brief" | "html" {
 	const cleanHint = sourceHint.split(/[?#]/)[0] ?? "";
 	const ext = extname(cleanHint).toLowerCase();
+	if (ext === ".html" || ext === ".htm") {
+		return "html";
+	}
 	if (ext === ".graphql" || ext === ".gql") {
 		return "graphql";
 	}
 	if (/brief\.(ya?ml|json)$/i.test(cleanHint)) {
 		return "brief";
+	}
+	const ct = (contentType ?? "").toLowerCase();
+	if (ct.includes("text/html") || ct.includes("application/xhtml+xml")) {
+		return "html";
 	}
 	const trimmed = content.trim();
 	if (/^\s*["']?(openapi|swagger)["']?\s*:/m.test(trimmed)) {
@@ -294,6 +304,13 @@ function detectFormatFromContent(
 	}
 	if (/^\s*operations\s*:/m.test(trimmed) && /^\s*baseUrl\s*:/m.test(trimmed)) {
 		return "brief";
+	}
+	if (
+		/^<!doctype\s+html/i.test(trimmed) ||
+		/<html[\s>]/i.test(trimmed) ||
+		/__NEXT_DATA__|__NUXT_DATA__|application\/ld\+json/i.test(trimmed)
+	) {
+		return "html";
 	}
 	return "openapi";
 }
@@ -311,6 +328,41 @@ export async function ingestSource(
 			allowLocal: options.allowLocal ?? false,
 			lookupFn: options.lookupFn,
 		});
+		const responseHeaders = Object.fromEntries(res.headers.entries());
+		const contentType = res.headers.get("content-type") ?? "";
+		const content = await res.text();
+		const format = detectFormatFromContent(content, source, contentType);
+		const urlObj = new URL(source);
+		const defaultBaseUrl = `${urlObj.protocol}//${urlObj.host}`;
+		const nextOpts: IngestOptions = {
+			...options,
+			locator: options.locator ?? `${urlObj.origin}${urlObj.pathname}`,
+			baseUrl: options.baseUrl ?? defaultBaseUrl,
+		};
+		if (format === "html") {
+			const wall = detectChallengeOrAuthWall({
+				status: res.status,
+				url: res.url || source,
+				headers: responseHeaders,
+				bodyText: content,
+			});
+			if (wall === "CHALLENGE_BLOCKED") {
+				throw new ApigraftError(
+					"CHALLENGE_BLOCKED",
+					`Anti-bot challenge detected while ingesting HTML from '${res.url || source}'.`,
+					false,
+					"Do not bypass challenges; use an authorized API spec or authenticated user session.",
+				);
+			}
+			if (wall === "AUTH_REQUIRED") {
+				throw new ApigraftError(
+					"AUTH_REQUIRED",
+					`Authentication required while ingesting HTML from '${res.url || source}'.`,
+					false,
+					"Authenticate via 'apigraft vault set' or '--cdp' in a user-logged-in browser.",
+				);
+			}
+		}
 		if (!res.ok) {
 			throw new ApigraftError(
 				"VALIDATION_ERROR",
@@ -319,15 +371,14 @@ export async function ingestSource(
 				"Verify the remote specification URL is reachable and returns 200 OK.",
 			);
 		}
-		const content = await res.text();
-		const format = detectFormatFromContent(content, source);
-		const urlObj = new URL(source);
-		const defaultBaseUrl = `${urlObj.protocol}//${urlObj.host}`;
-		const nextOpts: IngestOptions = {
-			...options,
-			locator: options.locator ?? `${urlObj.origin}${urlObj.pathname}`,
-			baseUrl: options.baseUrl ?? defaultBaseUrl,
-		};
+		if (format === "html") {
+			return ingestHtml(content, {
+				...nextOpts,
+				responseStatus: res.status,
+				responseHeaders,
+				responseUrl: res.url || source,
+			});
+		}
 		return format === "graphql"
 			? ingestGraphql(content, nextOpts)
 			: format === "brief"
@@ -358,14 +409,23 @@ export async function ingestSource(
 		...options,
 		locator: options.locator ?? basename(source),
 	};
-	return format === "graphql"
-		? ingestGraphql(content, nextOpts)
-		: format === "brief"
-			? ingestBrief(content, nextOpts)
-			: ingestOpenApi(content, nextOpts);
+	return format === "html"
+		? ingestHtml(content, nextOpts)
+		: format === "graphql"
+			? ingestGraphql(content, nextOpts)
+			: format === "brief"
+				? ingestBrief(content, nextOpts)
+				: ingestOpenApi(content, nextOpts);
 }
 
 export { BriefSpecSchema, ingestBrief } from "./brief.js";
 export { ingestCodebase } from "./codebase.js";
 export { ingestGraphql } from "./graphql.js";
+export {
+	type ExtractedHtmlBlock,
+	extractHtmlBlockBySource,
+	extractHtmlBlocks,
+	type HtmlIngestOptions,
+	ingestHtml,
+} from "./html.js";
 export { ingestOpenApi } from "./openapi.js";

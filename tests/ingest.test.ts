@@ -528,4 +528,161 @@ type Query {
 			),
 		).toThrowError(ApigraftError);
 	});
+
+	it("extracts __NEXT_DATA__, __NUXT_DATA__, JSON-LD, and HTML tables linearly within 50ms on 1MB HTML with redaction and wall checks", async () => {
+		const { extractHtmlBlocks, ingestHtml } = await import(
+			"../src/ingest/index.js"
+		);
+		const { assertNoSecretsInSpec } = await import(
+			"../src/security/redaction.js"
+		);
+
+		const richHtml = `<!doctype html>
+<html>
+<head>
+  <script id="__NEXT_DATA__" type="application/json">{"props":{"pageProps":{"items":[{"id":1,"name":"Alpha","apiKey":"sk-1234567890abcdef1234567890"}]}}}</script>
+  <script id="__NUXT_DATA__" type="application/json">[{"product":"Widget"}, "ok"]</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"Product","name":"First"}</script>
+  <script type="application/ld+json; charset=utf-8">{"@context":"https://schema.org","@type":"FAQPage","name":"Second"}</script>
+</head>
+<body>
+  <table>
+    <thead><tr><th>Plan</th><th>Price</th><th>Note</th></tr></thead>
+    <tbody>
+      <tr><td>Starter</td><td>$9 &amp; tax</td><td>Bearer secret_tok_12345678</td></tr>
+      <tr><td>Pro</td><td>$29</td><td>Fast</td></tr>
+    </tbody>
+  </table>
+</body>
+</html>`;
+
+		const spec = ingestHtml(richHtml, {
+			specId: "ssr-pricing",
+			baseUrl: "https://example.com",
+			locator: "https://example.com/pricing",
+		});
+		expect(() => GraftSpecSchema.parse(spec)).not.toThrow();
+		expect(() => assertNoSecretsInSpec(spec)).not.toThrow();
+		expect(spec.source.kind).toBe("html-extract");
+		expect(spec.operations.map((o) => o.extraction.htmlSource)).toEqual([
+			{ kind: "next-data", selectorIndex: 0 },
+			{ kind: "nuxt-data", selectorIndex: 0 },
+			{ kind: "json-ld", selectorIndex: 0 },
+			{ kind: "json-ld", selectorIndex: 1 },
+			{ kind: "html-table", selectorIndex: 0 },
+		]);
+		const serialized = JSON.stringify(spec);
+		expect(serialized).not.toContain("sk-1234567890abcdef1234567890");
+		expect(serialized).not.toContain("secret_tok_12345678");
+
+		const tableBlocks = extractHtmlBlocks(richHtml, { redact: true }).filter(
+			(b) => b.htmlSource.kind === "html-table",
+		);
+		expect(tableBlocks[0]?.data).toEqual([
+			{ Plan: "Starter", Price: "$9 & tax", Note: "Bearer [REDACTED]" },
+			{ Plan: "Pro", Price: "$29", Note: "Fast" },
+		]);
+
+		// Performance benchmark: <= 50ms on ~1 MB HTML document
+		const padding = "<p>Lorem ipsum dolor sit amet consectetur.</p>".repeat(
+			22_000,
+		);
+		const oneMbHtml = `<!doctype html><html><body>${padding}<script id="__NEXT_DATA__" type="application/json">{"props":{"items":[{"id":1}]}}</script></body></html>`;
+		expect(oneMbHtml.length).toBeGreaterThanOrEqual(1_000_000);
+		const t0 = performance.now();
+		const benchBlocks = extractHtmlBlocks(oneMbHtml, { redact: false });
+		const elapsedMs = performance.now() - t0;
+		expect(benchBlocks).toHaveLength(1);
+		expect(elapsedMs).toBeLessThanOrEqual(50);
+
+		// Challenge wall -> CHALLENGE_BLOCKED (exit 4)
+		expect(() =>
+			ingestHtml(
+				'<html><title>Just a moment...</title><div class="cf-turnstile"></div></html>',
+				{ specId: "blocked-page", baseUrl: "https://example.com" },
+			),
+		).toThrowError(
+			expect.objectContaining({ code: "CHALLENGE_BLOCKED", exitCode: 4 }),
+		);
+
+		// Auth wall -> AUTH_REQUIRED (exit 4)
+		expect(() =>
+			ingestHtml("<html><body>Sign in</body></html>", {
+				specId: "auth-page",
+				baseUrl: "https://example.com",
+				responseStatus: 401,
+				responseHeaders: { "www-authenticate": "Bearer" },
+			}),
+		).toThrowError(
+			expect.objectContaining({ code: "AUTH_REQUIRED", exitCode: 4 }),
+		);
+
+		// Empty / unstructured HTML -> VALIDATION_ERROR (exit 2)
+		expect(() =>
+			ingestHtml("<html><body><p>Just prose.</p></body></html>", {
+				specId: "empty-page",
+				baseUrl: "https://example.com",
+			}),
+		).toThrowError(
+			expect.objectContaining({ code: "VALIDATION_ERROR", exitCode: 2 }),
+		);
+
+		// ingestSource auto-detects local .html file
+		const htmlDir = makeTempDir("apigraft-html-");
+		const htmlPath = join(htmlDir, "page.html");
+		writeFileSync(htmlPath, richHtml, "utf8");
+		const fromFile = await ingestSource(htmlPath, { specId: "local-html" });
+		expect(fromFile.source.kind).toBe("html-extract");
+		expect(fromFile.operations.length).toBeGreaterThanOrEqual(4);
+
+		// ingestSource auto-detects remote text/html and surfaces 403 CHALLENGE_BLOCKED
+		const htmlServer = createServer((req, res) => {
+			if (req.url === "/challenge") {
+				res.writeHead(403, {
+					"content-type": "text/html",
+					"cf-mitigated": "challenge",
+				});
+				res.end("<html><title>Just a moment...</title></html>");
+				return;
+			}
+			if (req.url === "/not-found") {
+				res.writeHead(404, { "content-type": "text/html" });
+				res.end(
+					"<html><body><table><tr><th>Err</th></tr><tr><td>404</td></tr></table></body></html>",
+				);
+				return;
+			}
+			res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+			res.end(
+				'<html><head><script id="__NEXT_DATA__" type="application/json">{"items":[{"id":7}]}</script></head></html>',
+			);
+		});
+		servers.push(htmlServer);
+		await new Promise<void>((resolve) =>
+			htmlServer.listen(0, "127.0.0.1", () => resolve()),
+		);
+		const addr = htmlServer.address();
+		const port = typeof addr === "object" && addr ? addr.port : 0;
+		const remoteHtml = await ingestSource(`http://127.0.0.1:${port}/page`, {
+			specId: "remote-html",
+			allowLocal: true,
+		});
+		expect(remoteHtml.source.kind).toBe("html-extract");
+		expect(remoteHtml.operations[0]?.extraction.htmlSource).toEqual({
+			kind: "next-data",
+			selectorIndex: 0,
+		});
+		await expect(
+			ingestSource(`http://127.0.0.1:${port}/challenge`, {
+				specId: "remote-challenge",
+				allowLocal: true,
+			}),
+		).rejects.toMatchObject({ code: "CHALLENGE_BLOCKED", exitCode: 4 });
+		await expect(
+			ingestSource(`http://127.0.0.1:${port}/not-found`, {
+				specId: "remote-404",
+				allowLocal: true,
+			}),
+		).rejects.toMatchObject({ code: "VALIDATION_ERROR", exitCode: 2 });
+	});
 });

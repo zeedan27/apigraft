@@ -1299,4 +1299,72 @@ describe("Slice 4: Web Traffic Learning & HAR/Browser Capture", () => {
 			}
 		}
 	});
+
+	it("falls back to deterministic HTML extraction when captureBrowserTraffic sees zero XHR exchanges", async () => {
+		const publicLookup = async () => [{ address: "93.184.216.34", family: 4 }];
+		const makeHtmlOnlyLoader =
+			(bodyHtml: string, withModelCtx: boolean): BrowserLoader =>
+			async () => ({
+				chromium: {
+					launch: async () => ({
+						newContext: async () => ({
+							newPage: async () => ({
+								on: () => {},
+								goto: async (targetUrl: string) => ({
+									status: () => 200,
+									url: () => targetUrl,
+									headers: () => ({
+										"content-type": "text/html; charset=utf-8",
+									}),
+									text: async () => bodyHtml,
+								}),
+								evaluate: async <T>() =>
+									(withModelCtx
+										? [
+												{
+													name: "lookup_price",
+													description: "Lookup plan price",
+												},
+											]
+										: []) as unknown as T,
+								close: async () => {},
+							}),
+							close: async () => {},
+						}),
+						close: async () => {},
+					}),
+					connectOverCDP: async () => {
+						throw new Error("unused");
+					},
+				},
+			});
+
+		const ssrHtml =
+			'<!doctype html><html><head><script id="__NEXT_DATA__" type="application/json">{"props":{"pageProps":{"items":[{"id":1,"name":"Plan A"}]}}}</script></head><body>Hi</body></html>';
+		const fallbackSpec = await captureAndLearn("https://example.com/pricing", {
+			specId: "zero-xhr-html",
+			loader: makeHtmlOnlyLoader(ssrHtml, true),
+			lookupFn: publicLookup,
+		});
+		expect(() => GraftSpecSchema.parse(fallbackSpec)).not.toThrow();
+		expect(fallbackSpec.source.kind).toBe("html-extract");
+		expect(fallbackSpec.operations[0]?.extraction.htmlSource).toEqual({
+			kind: "next-data",
+			selectorIndex: 0,
+		});
+		expect(fallbackSpec.operations[0]?.warnings?.join(" ")).toMatch(
+			/modelContext|lookup_price/i,
+		);
+
+		await expect(
+			captureAndLearn("https://example.com/plain", {
+				specId: "zero-xhr-empty",
+				loader: makeHtmlOnlyLoader(
+					"<html><body><p>No structured data here.</p></body></html>",
+					false,
+				),
+				lookupFn: publicLookup,
+			}),
+		).rejects.toMatchObject({ code: "VALIDATION_ERROR", exitCode: 2 });
+	});
 });

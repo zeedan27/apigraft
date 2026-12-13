@@ -2,8 +2,10 @@ import { ApigraftError } from "../contracts/envelopes.js";
 import {
 	type GraftSpec,
 	GraftSpecSchema,
+	type HtmlSourceSpec,
 	type OperationSpec,
 } from "../contracts/graft-spec.js";
+import { extractHtmlBlocks } from "../ingest/html.js";
 import {
 	type BrowserLoader,
 	captureBrowserTraffic,
@@ -78,6 +80,7 @@ function promoteHealedSpec(
 	opId: string,
 	newPathTemplate: string,
 	store: SpecStore,
+	extractionUpdate?: { htmlSource?: HtmlSourceSpec; rootPointer?: string },
 ): GraftSpec {
 	const now = new Date().toISOString();
 	const normalizedBase = spec.baseUrl.replace(/\/+$/, "");
@@ -88,6 +91,19 @@ function promoteHealedSpec(
 		return {
 			...item,
 			pathTemplate: newPathTemplate,
+			...(extractionUpdate
+				? {
+						extraction: {
+							...item.extraction,
+							...(extractionUpdate.htmlSource !== undefined
+								? { htmlSource: extractionUpdate.htmlSource }
+								: {}),
+							...(extractionUpdate.rootPointer !== undefined
+								? { rootPointer: extractionUpdate.rootPointer }
+								: {}),
+						},
+					}
+				: {}),
 			healMeta: {
 				triggerUrlTemplate: `${normalizedBase}${newPathTemplate}`,
 				lastVerifiedAt: now,
@@ -139,11 +155,19 @@ export async function healOperation(
 	const previousRevision = spec.revision;
 
 	// Tier 2: Browserless rescan
-	const scanUrl = spec.baseUrl;
+	const normalizedBase = spec.baseUrl.replace(/\/+$/, "");
+	const scanUrl = op.extraction.htmlSource
+		? `${normalizedBase}${op.pathTemplate}`
+		: spec.baseUrl;
 	try {
 		const pageRes = await safeFetch(scanUrl, {
 			method: "GET",
-			headers: options.headers,
+			headers: op.extraction.htmlSource
+				? {
+						accept: "text/html,application/xhtml+xml",
+						...options.headers,
+					}
+				: options.headers,
 			allowLocal,
 			timeoutMs,
 			lookupFn: options.lookupFn,
@@ -172,7 +196,87 @@ export async function healOperation(
 			);
 		}
 
-		const normalizedBase = spec.baseUrl.replace(/\/+$/, "");
+		if (op.extraction.htmlSource) {
+			if (!pageRes.ok) {
+				throw new ApigraftError(
+					"HEAL_FAILED",
+					`Tier 2 HTML rescan received HTTP ${pageRes.status} from '${scanUrl}'.`,
+					pageRes.status >= 500,
+					"Verify the target HTML page is reachable and returns 200 OK.",
+				);
+			}
+			const currentHtmlSource = op.extraction.htmlSource;
+			const currentPointer = op.extraction.rootPointer;
+			const blocks = extractHtmlBlocks(html, { redact: false });
+			const resolvesFullPointer = (data: unknown): boolean => {
+				if (!currentPointer) {
+					return false;
+				}
+				const segments = currentPointer
+					.split("/")
+					.slice(1)
+					.map((s) => s.replace(/~1/g, "/").replace(/~0/g, "~"));
+				if (segments.length === 0) {
+					return false;
+				}
+				let cursor: unknown = data;
+				for (const seg of segments) {
+					if (cursor === null || typeof cursor !== "object") {
+						return false;
+					}
+					if (Array.isArray(cursor)) {
+						const idx = Number(seg);
+						if (!Number.isInteger(idx) || idx < 0 || idx >= cursor.length) {
+							return false;
+						}
+						cursor = cursor[idx];
+					} else if (Object.hasOwn(cursor, seg)) {
+						cursor = (cursor as Record<string, unknown>)[seg];
+					} else {
+						return false;
+					}
+				}
+				return cursor !== undefined;
+			};
+			const sameKind = blocks.filter(
+				(b) => b.htmlSource.kind === currentHtmlSource.kind,
+			);
+			const best =
+				sameKind.find((b) => resolvesFullPointer(b.data)) ??
+				sameKind.find(
+					(b) =>
+						b.htmlSource.selectorIndex !==
+						(currentHtmlSource.selectorIndex ?? 0),
+				) ??
+				blocks[0];
+			if (best) {
+				const newRootPointer =
+					currentPointer && resolvesFullPointer(best.data)
+						? currentPointer
+						: "";
+				const savedSpec = promoteHealedSpec(
+					spec,
+					op.opId,
+					op.pathTemplate,
+					options.store,
+					{
+						htmlSource: best.htmlSource,
+						rootPointer: newRootPointer,
+					},
+				);
+				const updatedOp =
+					savedSpec.operations.find((o) => o.opId === op.opId) ?? op;
+				return {
+					spec: savedSpec,
+					operation: updatedOp,
+					strategy: "tier2-rescan",
+					previousRevision,
+					newRevision: savedSpec.revision,
+					probedData: best.data,
+				};
+			}
+		}
+
 		const candidates = extractCandidatePaths(html, op.resource);
 		for (const candidatePath of candidates) {
 			if (candidatePath === op.pathTemplate) {

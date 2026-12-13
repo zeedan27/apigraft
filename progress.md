@@ -70,3 +70,21 @@
   - Review findings addressed in-slice: sanitized `pageUrl` via `sanitizeUrlAndQuery(navRes.url()).cleanUrl` (fallback `redactString`), awaited async `ctx.listTools()` / `ctx.getTools()` in `page.evaluate`, executed the real `pageFunction` in `tests/learn.test.ts` against stubbed `document.modelContext` + secret query param on `navRes.url()`, and extended GraphQL persisted-query detection to batched array payloads and URL `extensions` query params.
   - Note for Slice 2: re-export `ObservedModelContextTool` from `src/learn/index.ts` (already in Slice 2's 5-file scope).
 - **Status:** `Slice 1 Complete — Ready for Slice 2`
+
+---
+
+## Cycle 3 — Phase 3, Slice 2: Deterministic SSR & Embedded-HTML Extraction
+
+- **Timestamp:** 2026-12-14
+- **Scope (`5` code files, `2` SOPs, `3` test files):**
+  - `src/ingest/html.ts` (new), `src/ingest/index.ts`, `src/learn/index.ts`, `src/runtime/executor.ts`, `src/runtime/healer.ts`
+  - `architecture/ingest.md`, `architecture/runtime.md`
+  - `tests/ingest.test.ts`, `tests/learn.test.ts`, `tests/runtime.test.ts`
+- **TDD Red → Green Proof:**
+  - Red run (`pnpm vitest run tests/ingest.test.ts tests/learn.test.ts tests/runtime.test.ts`): `3 failed | 26 passed (29)` — all 3 new tests failed for the expected missing-feature reasons (`ingestHtml is not a function`, `captureAndLearn` returned `"web-learn"`, `executeCall` returned `ok: false` on `htmlSource`).
+  - Green run (`pnpm run check`): exit `0` — `biome check .` (`81` files, `0` warnings, `0` errors), `tsc --noEmit` (`0` errors), `vitest run` (`11/11` files, `76/76` tests passed, including `1 MB` HTML extraction `<= 50 ms` benchmark), `tsup` ESM + DTS build clean.
+- **Guard the Bar & Adversarial Review (fresh read-only subagent):**
+  - Guard the Bar: `0` loosenings (protected configs untouched, zero skipped/weakened tests, zero suppressions, zero `TODO`/stubs).
+  - Review findings addressed in-slice: guarded `ingestSource` HTML routing and Tier 2 HTML rescan against non-wall `404`/`5xx` responses (checking `detectChallengeOrAuthWall` before `!res.ok`), replaced first-segment-only pointer check with full RFC 6901 pointer resolution in `healOperation`, reordered `graphql`/`brief` sniffs above loose HTML marker sniffs in `detectFormatFromContent`, narrowed `try/catch` in `src/ingest/html.ts` strictly to `JSON.parse`, enforced `MAX_HTML_BYTES` before wall check, supported parameterized `application/ld+json; charset=utf-8`, wrapped `new URL(baseUrl)` fallback in `ApigraftError("VALIDATION_ERROR")`, and added negative-path `404` HTML tests in `tests/ingest.test.ts` and `tests/runtime.test.ts`.
+  - Also re-exported `ObservedModelContextTool` from `src/learn/index.ts`.
+- **Status:** `Batch 1 Complete (Slices 1–2) — Stopped at Slice-Batch Checkpoint (Next: Slice 3)`

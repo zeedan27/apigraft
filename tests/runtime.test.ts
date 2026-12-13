@@ -723,4 +723,126 @@ describe("Slice 5: Tiered Self-Healing Runtime", () => {
 		});
 		expect(channelCalls).toEqual([{ headless: true, channel: "msedge" }]);
 	});
+
+	it("executes htmlSource operations at Tier 1 plain HTTP and heals shifted selectorIndex/kind at Tier 2 without Playwright", async () => {
+		let receivedAccept = "";
+		let pageVersion: "v1" | "v2-shifted" | "v3-table" | "v4-error" = "v1";
+		const { url } = await startTestServer((req, res) => {
+			if (req.url === "/pricing") {
+				receivedAccept = String(req.headers.accept ?? "");
+				if (pageVersion === "v4-error") {
+					res.writeHead(404, { "content-type": "text/html; charset=utf-8" });
+					res.end(
+						"<!doctype html><html><body><table><tr><th>Error</th></tr><tr><td>Not Found</td></tr></table></body></html>",
+					);
+					return;
+				}
+				res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+				if (pageVersion === "v1") {
+					res.end(
+						'<!doctype html><html><head><script type="application/ld+json">{"items":[{"id":1,"name":"Starter"}]}</script></head></html>',
+					);
+					return;
+				}
+				if (pageVersion === "v2-shifted") {
+					res.end(
+						'<!doctype html><html><head><script type="application/ld+json">{"meta":"banner"}</script><script type="application/ld+json">{"items":[{"id":2,"name":"Shifted"}]}</script></head></html>',
+					);
+					return;
+				}
+				res.end(
+					"<!doctype html><html><body><table><tr><th>Plan</th><th>Price</th></tr><tr><td>Pro</td><td>$29</td></tr></table></body></html>",
+				);
+				return;
+			}
+			res.writeHead(404);
+			res.end();
+		});
+
+		const stateRoot = makeTempDir("apigraft-rt-html-");
+		let browserCalled = false;
+		const spyLoader: BrowserLoader = async () => {
+			browserCalled = true;
+			throw new Error("Should not launch Playwright for Tier 2 HTML heal");
+		};
+		const ctx = createRuntimeContext({
+			stateRoot,
+			allowLocal: true,
+			browserLoader: spyLoader,
+		});
+
+		const spec = buildSpec(url);
+		spec.source.kind = "html-extract";
+		if (spec.operations[0]) {
+			spec.operations[0].pathTemplate = "/pricing";
+			spec.operations[0].extraction = {
+				rootPointer: "/items",
+				compactFields: ["id", "name"],
+				htmlSource: { kind: "json-ld", selectorIndex: 0 },
+			};
+		}
+		ctx.store.save(spec);
+
+		// Tier 1 plain-HTTP HTML extraction
+		const t1 = await executeCall(
+			{ specId: "runtime-test", opId: "listItems", args: {} },
+			ctx,
+		);
+		expect(t1.ok).toBe(true);
+		expect(t1.tier).toBe(1);
+		expect(receivedAccept).toBe("text/html,application/xhtml+xml");
+		expect(t1.data).toEqual([{ id: 1, name: "Starter" }]);
+
+		// Tier 2 browserless heal when json-ld block shifts to selectorIndex 1
+		pageVersion = "v2-shifted";
+		const specAfterT1 = ctx.store.load("runtime-test");
+		const opAfterT1 = specAfterT1.operations[0];
+		if (!opAfterT1) throw new Error("expected op");
+		const healedShift = await healOperation(specAfterT1, opAfterT1, {
+			store: ctx.store,
+			maxTier: 2,
+			allowLocal: true,
+			browserLoader: spyLoader,
+		});
+		expect(browserCalled).toBe(false);
+		expect(healedShift.strategy).toBe("tier2-rescan");
+		expect(healedShift.newRevision).toBe(2);
+		expect(healedShift.operation.extraction.htmlSource).toEqual({
+			kind: "json-ld",
+			selectorIndex: 1,
+		});
+
+		// Tier 2 browserless heal when page switches from json-ld to html-table
+		pageVersion = "v3-table";
+		const healedTable = await executeCall(
+			{ specId: "runtime-test", opId: "listItems", args: {}, maxTier: 2 },
+			ctx,
+		);
+		expect(browserCalled).toBe(false);
+		expect(healedTable.ok).toBe(true);
+		expect(healedTable.tier).toBe(2);
+		expect(healedTable.specRevision).toBe(3);
+		expect(healedTable.data).toEqual([{ Plan: "Pro", Price: "$29" }]);
+		expect(
+			ctx.store.load("runtime-test").operations[0]?.extraction.htmlSource,
+		).toEqual({
+			kind: "html-table",
+			selectorIndex: 0,
+		});
+
+		// Tier 2 HTML heal rejects non-2xx error pages containing layout tables
+		pageVersion = "v4-error";
+		const revBeforeErr = ctx.store.load("runtime-test");
+		const opBeforeErr = revBeforeErr.operations[0];
+		if (!opBeforeErr) throw new Error("expected op");
+		await expect(
+			healOperation(revBeforeErr, opBeforeErr, {
+				store: ctx.store,
+				maxTier: 2,
+				allowLocal: true,
+				browserLoader: spyLoader,
+			}),
+		).rejects.toMatchObject({ code: "HEAL_FAILED" });
+		expect(ctx.store.load("runtime-test").revision).toBe(3);
+	});
 });
