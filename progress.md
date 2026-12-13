@@ -88,3 +88,25 @@
   - Review findings addressed in-slice: guarded `ingestSource` HTML routing and Tier 2 HTML rescan against non-wall `404`/`5xx` responses (checking `detectChallengeOrAuthWall` before `!res.ok`), replaced first-segment-only pointer check with full RFC 6901 pointer resolution in `healOperation`, reordered `graphql`/`brief` sniffs above loose HTML marker sniffs in `detectFormatFromContent`, narrowed `try/catch` in `src/ingest/html.ts` strictly to `JSON.parse`, enforced `MAX_HTML_BYTES` before wall check, supported parameterized `application/ld+json; charset=utf-8`, wrapped `new URL(baseUrl)` fallback in `ApigraftError("VALIDATION_ERROR")`, and added negative-path `404` HTML tests in `tests/ingest.test.ts` and `tests/runtime.test.ts`.
   - Also re-exported `ObservedModelContextTool` from `src/learn/index.ts`.
 - **Status:** `Batch 1 Complete (Slices 1–2) — Stopped at Slice-Batch Checkpoint (Next: Slice 3)`
+
+---
+
+## Cycle 3 — Phase 3, Slice 3: Compiled SDK/MCP HTML Extraction Support, Routing-Aware `SKILL.md` & `B-009`
+
+- **Timestamp:** 2026-12-14
+- **Scope (`4` code files, `1` SOP, `1` test file):**
+  - `src/compile/sdk-ts.ts`, `src/compile/sdk-py.ts`, `src/compile/mcp-ts.ts`, `src/compile/mcp-py.ts`
+  - `architecture/compile-and-install.md`
+  - `tests/compile-install.test.ts`
+- **TDD Red → Green Proof:**
+  - Red run (`pnpm vitest run tests/compile-install.test.ts`): `4 failed | 8 passed (12)` — all 4 new tests failed for the expected missing-feature reasons (`manifest.mode` undefined, missing `extractHtmlBlock`/`_extract_html_block`, missing `USE FOR:`).
+  - Green run (`pnpm run check`): exit `0` — `biome check .` (`81` files, `0` warnings, `0` errors), `tsc --noEmit` (`0` errors), `vitest run` (`11/11` files, `80/80` tests passed, including live Biome + strict `tsc` checks on generated `sdk-ts` for both `B-009` and `htmlSource` specs), `tsup` ESM + DTS build clean.
+- **Guard the Bar & Adversarial Review (fresh read-only subagent):**
+  - Guard the Bar: `0` loosenings (protected configs untouched, zero skipped/weakened tests, zero suppressions, zero `TODO`/stubs).
+  - Review findings addressed in-slice:
+    1. `src/compile/mcp-ts.ts`: return `SCHEMA_DRIFT` error when `resolveJsonPointer` yields `undefined` instead of serializing `{ text: undefined }`.
+    2. `src/compile/sdk-ts.ts`: enforce RFC 6901 canonical array index regex and `Object.hasOwn` lookup in TS `resolveJsonPointer`; strip only one leading `/` and enforce canonical ASCII array index in Python `_resolve_json_pointer`.
+    3. `src/compile/sdk-ts.ts`: track nested `<table>` depth in TS `extractHtmlBlock` and parse attributes sequentially respecting quotes in `getHtmlAttr`.
+    4. `src/compile/sdk-py.ts` & `src/compile/mcp-py.ts`: return `(found, data)` tuple from `_extract_html_block` so literal JSON `null` is distinct from missing block.
+    5. `src/compile/sdk-ts.ts`: collapse newlines in `OperationSpec.warnings` inside `generateSkillMd` to prevent Markdown heading injection.
+- **Status:** `Slice 3 Complete — Ready for Slice 4`

@@ -5,6 +5,7 @@ import {
 	ApigraftError,
 	type CompileManifest,
 	CompileManifestSchema,
+	type CompileMode,
 	type CompileTarget,
 	type EvalCase,
 	EvalCaseSchema,
@@ -26,6 +27,7 @@ export interface CompileOptions {
 	outputDir: string;
 	transport?: "stdio" | "http";
 	minScore?: number;
+	mode?: CompileMode;
 }
 
 const RESERVED_IDENTIFIERS = new Set([
@@ -274,6 +276,17 @@ export function generateSkillMd(
 				]
 			: []),
 		"",
+		"## Routing",
+		"",
+		`- **USE FOR:** ${spec.title} operations targeting \`${spec.baseUrl}\` (${
+			Array.from(new Set(spec.operations.map((op) => op.resource))).join(
+				", ",
+			) || "general"
+		}; ${spec.operations.filter((op) => op.annotations.readOnlyHint).length} read-only, ${
+			spec.operations.filter((op) => !op.annotations.readOnlyHint).length
+		} mutating).`,
+		`- **DO NOT USE FOR:** Unrelated domains outside \`${spec.baseUrl}\`, anti-bot/CAPTCHA/auth bypass, or unapproved mutating calls without explicit user authorization.`,
+		"",
 		"## Quick Start",
 		"",
 		...quickStartByTarget[target],
@@ -293,6 +306,19 @@ export function generateSkillMd(
 			lines.push(
 				`- \`${op.opId}\` (${op.method} ${op.pathTemplate}, ${ro}): ${op.description}`,
 			);
+		}
+	}
+
+	const warningEntries = spec.operations.flatMap((op) =>
+		(op.warnings ?? []).map((warning) => ({
+			opId: op.opId,
+			warning: warning.replace(/\r?\n/g, " ").trim(),
+		})),
+	);
+	if (warningEntries.length > 0) {
+		lines.push("", "## Warnings", "");
+		for (const entry of warningEntries) {
+			lines.push(`- \`${entry.opId}\`: ${entry.warning}`);
 		}
 	}
 	lines.push("");
@@ -393,10 +419,426 @@ function formatPropertyAccess(obj: string, key: string): string {
 		: `${obj}[${JSON.stringify(key)}]`;
 }
 
+/** Emits zero-dependency linear TypeScript HTML structured-block extraction helpers. */
+export function renderTsHtmlExtractorHelpers(): string[] {
+	return [
+		"interface HtmlSourceSpec {",
+		'\tkind: "next-data" | "nuxt-data" | "json-ld" | "html-table";',
+		"\tselectorIndex?: number;",
+		"}",
+		"",
+		"function getHtmlAttr(openTag: string, attrName: string): string | undefined {",
+		"\tconst needle = attrName.toLowerCase();",
+		"\tlet pos = 0;",
+		'\twhile (pos < openTag.length && !/[\\s>]/.test(openTag[pos] ?? "")) pos++;',
+		"\twhile (pos < openTag.length) {",
+		'\t\twhile (pos < openTag.length && /[\\s/]/.test(openTag[pos] ?? "")) pos++;',
+		'\t\tif (pos >= openTag.length || openTag[pos] === ">") break;',
+		"\t\tconst nameStart = pos;",
+		'\t\twhile (pos < openTag.length && !/[\\s=/>]/.test(openTag[pos] ?? "")) pos++;',
+		"\t\tconst name = openTag.slice(nameStart, pos).toLowerCase();",
+		'\t\twhile (pos < openTag.length && /\\s/.test(openTag[pos] ?? "")) pos++;',
+		"\t\tlet value: string | undefined;",
+		'\t\tif (openTag[pos] === "=") {',
+		"\t\t\tpos++;",
+		'\t\t\twhile (pos < openTag.length && /\\s/.test(openTag[pos] ?? "")) pos++;',
+		"\t\t\tconst quote = openTag[pos];",
+		"\t\t\tif (quote === '\"' || quote === \"'\") {",
+		"\t\t\t\tconst end = openTag.indexOf(quote, pos + 1);",
+		"\t\t\t\tif (end === -1) return undefined;",
+		"\t\t\t\tvalue = openTag.slice(pos + 1, end);",
+		"\t\t\t\tpos = end + 1;",
+		"\t\t\t} else {",
+		"\t\t\t\tconst valStart = pos;",
+		'\t\t\t\twhile (pos < openTag.length && !/[\\s>]/.test(openTag[pos] ?? "")) pos++;',
+		"\t\t\t\tvalue = openTag.slice(valStart, pos);",
+		"\t\t\t}",
+		"\t\t}",
+		"\t\tif (name === needle) return value;",
+		"\t}",
+		"\treturn undefined;",
+		"}",
+		"",
+		"function decodeHtmlEntities(input: string): string {",
+		'\tif (!input.includes("&")) return input;',
+		"\treturn input.replace(",
+		"\t\t/&(?:#(\\d+)|#x([0-9a-fA-F]+)|amp|lt|gt|quot|apos|nbsp|#39);/g,",
+		"\t\t(match, dec: string | undefined, hex: string | undefined) => {",
+		"\t\t\tif (dec) {",
+		"\t\t\t\tconst code = Number.parseInt(dec, 10);",
+		"\t\t\t\treturn Number.isFinite(code) && code >= 0 && code <= 0x10ffff",
+		"\t\t\t\t\t? String.fromCodePoint(code)",
+		"\t\t\t\t\t: match;",
+		"\t\t\t}",
+		"\t\t\tif (hex) {",
+		"\t\t\t\tconst code = Number.parseInt(hex, 16);",
+		"\t\t\t\treturn Number.isFinite(code) && code >= 0 && code <= 0x10ffff",
+		"\t\t\t\t\t? String.fromCodePoint(code)",
+		"\t\t\t\t\t: match;",
+		"\t\t\t}",
+		"\t\t\tswitch (match) {",
+		'\t\t\t\tcase "&amp;":',
+		'\t\t\t\t\treturn "&";',
+		'\t\t\t\tcase "&lt;":',
+		'\t\t\t\t\treturn "<";',
+		'\t\t\t\tcase "&gt;":',
+		'\t\t\t\t\treturn ">";',
+		'\t\t\t\tcase "&quot;":',
+		"\t\t\t\t\treturn '\"';",
+		'\t\t\t\tcase "&apos;":',
+		'\t\t\t\tcase "&#39;":',
+		'\t\t\t\t\treturn "\'";',
+		'\t\t\t\tcase "&nbsp;":',
+		'\t\t\t\t\treturn " ";',
+		"\t\t\t\tdefault:",
+		"\t\t\t\t\treturn match;",
+		"\t\t\t}",
+		"\t\t},",
+		"\t);",
+		"}",
+		"",
+		"function stripHtmlTags(raw: string): string {",
+		'\tlet out = "";',
+		"\tlet inTag = false;",
+		"\tfor (let i = 0; i < raw.length; i++) {",
+		"\t\tconst ch = raw[i];",
+		'\t\tif (ch === "<") {',
+		"\t\t\tinTag = true;",
+		"\t\t\tcontinue;",
+		"\t\t}",
+		'\t\tif (ch === ">") {',
+		"\t\t\tinTag = false;",
+		"\t\t\tcontinue;",
+		"\t\t}",
+		"\t\tif (!inTag) out += ch;",
+		"\t}",
+		'\treturn decodeHtmlEntities(out).replace(/\\s+/g, " ").trim();',
+		"}",
+		"",
+		"function parseHtmlTable(",
+		"\ttableContent: string,",
+		"\tlowerTable: string,",
+		"): Record<string, string>[] | null {",
+		"\tconst rawRows: string[][] = [];",
+		"\tlet trPos = 0;",
+		"\twhile (trPos < lowerTable.length) {",
+		'\t\tconst trOpen = lowerTable.indexOf("<tr", trPos);',
+		"\t\tif (trOpen === -1) break;",
+		'\t\tconst afterTr = lowerTable[trOpen + 3] ?? " ";',
+		"\t\tif (!/\\s|>/.test(afterTr)) {",
+		"\t\t\ttrPos = trOpen + 3;",
+		"\t\t\tcontinue;",
+		"\t\t}",
+		'\t\tconst trOpenEnd = lowerTable.indexOf(">", trOpen + 3);',
+		"\t\tif (trOpenEnd === -1) break;",
+		'\t\tconst trClose = lowerTable.indexOf("</tr>", trOpenEnd + 1);',
+		"\t\tif (trClose === -1) break;",
+		"\t\tconst cells: string[] = [];",
+		"\t\tlet cellPos = trOpenEnd + 1;",
+		"\t\twhile (cellPos < trClose) {",
+		'\t\t\tconst thIdx = lowerTable.indexOf("<th", cellPos);',
+		'\t\t\tconst tdIdx = lowerTable.indexOf("<td", cellPos);',
+		"\t\t\tlet nextIdx = -1;",
+		'\t\t\tlet tagName = "";',
+		"\t\t\tif (thIdx !== -1 && thIdx < trClose && (tdIdx === -1 || thIdx < tdIdx)) {",
+		"\t\t\t\tnextIdx = thIdx;",
+		'\t\t\t\ttagName = "th";',
+		"\t\t\t} else if (tdIdx !== -1 && tdIdx < trClose) {",
+		"\t\t\t\tnextIdx = tdIdx;",
+		'\t\t\t\ttagName = "td";',
+		"\t\t\t}",
+		"\t\t\tif (nextIdx === -1) break;",
+		'\t\t\tconst afterTag = lowerTable[nextIdx + 3] ?? " ";',
+		"\t\t\tif (!/\\s|>/.test(afterTag)) {",
+		"\t\t\t\tcellPos = nextIdx + 3;",
+		"\t\t\t\tcontinue;",
+		"\t\t\t}",
+		'\t\t\tconst cellOpenEnd = lowerTable.indexOf(">", nextIdx + 3);',
+		"\t\t\tif (cellOpenEnd === -1 || cellOpenEnd >= trClose) break;",
+		`\t\t\tconst closeTag = \`</\${tagName}>\`;`,
+		"\t\t\tconst cellClose = lowerTable.indexOf(closeTag, cellOpenEnd + 1);",
+		"\t\t\tif (cellClose === -1 || cellClose > trClose) break;",
+		"\t\t\tcells.push(stripHtmlTags(tableContent.slice(cellOpenEnd + 1, cellClose)));",
+		"\t\t\tcellPos = cellClose + closeTag.length;",
+		"\t\t}",
+		"\t\tif (cells.length > 0) rawRows.push(cells);",
+		"\t\ttrPos = trClose + 5;",
+		"\t}",
+		"\tif (rawRows.length < 2) return null;",
+		"\tconst headerRow = rawRows[0] ?? [];",
+		"\tconst usedKeys = new Set<string>();",
+		"\tconst headers = headerRow.map((h, idx) => {",
+		`\t\tconst base = h || \`col_\${idx + 1}\`;`,
+		"\t\tlet key = base;",
+		"\t\tlet suffix = 2;",
+		"\t\twhile (usedKeys.has(key)) {",
+		`\t\t\tkey = \`\${base}_\${suffix++}\`;`,
+		"\t\t}",
+		"\t\tusedKeys.add(key);",
+		"\t\treturn key;",
+		"\t});",
+		"\tconst rows: Record<string, string>[] = [];",
+		"\tfor (let r = 1; r < rawRows.length; r++) {",
+		"\t\tconst values = rawRows[r] ?? [];",
+		"\t\tconst obj: Record<string, string> = {};",
+		"\t\tfor (let c = 0; c < headers.length; c++) {",
+		`\t\t\tobj[headers[c] ?? \`col_\${c + 1}\`] = values[c] ?? "";`,
+		"\t\t}",
+		"\t\trows.push(obj);",
+		"\t}",
+		"\treturn rows.length > 0 ? rows : null;",
+		"}",
+		"",
+		"function extractHtmlBlock(html: string, source: HtmlSourceSpec): unknown {",
+		"\tconst targetIdx = source.selectorIndex ?? 0;",
+		"\tconst lower = html.toLowerCase();",
+		"\tlet seen = 0;",
+		'\tif (source.kind === "html-table") {',
+		"\t\tlet pos = 0;",
+		"\t\twhile (pos < lower.length) {",
+		'\t\t\tconst openIdx = lower.indexOf("<table", pos);',
+		"\t\t\tif (openIdx === -1) break;",
+		'\t\t\tconst after = lower[openIdx + 6] ?? " ";',
+		"\t\t\tif (!/\\s|>/.test(after)) {",
+		"\t\t\t\tpos = openIdx + 6;",
+		"\t\t\t\tcontinue;",
+		"\t\t\t}",
+		'\t\t\tconst openEnd = lower.indexOf(">", openIdx + 6);',
+		"\t\t\tif (openEnd === -1) break;",
+		"\t\t\tlet depth = 1;",
+		"\t\t\tlet scan = openEnd + 1;",
+		"\t\t\tlet closeIdx = -1;",
+		"\t\t\twhile (scan < lower.length && depth > 0) {",
+		'\t\t\t\tconst nextOpen = lower.indexOf("<table", scan);',
+		'\t\t\t\tconst nextClose = lower.indexOf("</table>", scan);',
+		"\t\t\t\tif (nextClose === -1) break;",
+		"\t\t\t\tif (nextOpen !== -1 && nextOpen < nextClose) {",
+		'\t\t\t\t\tconst afterNested = lower[nextOpen + 6] ?? " ";',
+		"\t\t\t\t\tif (/\\s|>/.test(afterNested)) depth += 1;",
+		"\t\t\t\t\tscan = nextOpen + 6;",
+		"\t\t\t\t} else {",
+		"\t\t\t\t\tdepth -= 1;",
+		"\t\t\t\t\tif (depth === 0) closeIdx = nextClose;",
+		"\t\t\t\t\tscan = nextClose + 8;",
+		"\t\t\t\t}",
+		"\t\t\t}",
+		"\t\t\tif (closeIdx === -1) break;",
+		"\t\t\tconst rows = parseHtmlTable(",
+		"\t\t\t\thtml.slice(openEnd + 1, closeIdx),",
+		"\t\t\t\tlower.slice(openEnd + 1, closeIdx),",
+		"\t\t\t);",
+		"\t\t\tif (rows) {",
+		"\t\t\t\tif (seen === targetIdx) return rows;",
+		"\t\t\t\tseen += 1;",
+		"\t\t\t}",
+		"\t\t\tpos = closeIdx + 8;",
+		"\t\t}",
+		"\t\treturn undefined;",
+		"\t}",
+		"\tlet pos = 0;",
+		"\twhile (pos < lower.length) {",
+		'\t\tconst openIdx = lower.indexOf("<script", pos);',
+		"\t\tif (openIdx === -1) break;",
+		'\t\tconst after = lower[openIdx + 7] ?? " ";',
+		"\t\tif (!/\\s|>/.test(after)) {",
+		"\t\t\tpos = openIdx + 7;",
+		"\t\t\tcontinue;",
+		"\t\t}",
+		'\t\tconst openEnd = lower.indexOf(">", openIdx + 7);',
+		"\t\tif (openEnd === -1) break;",
+		'\t\tconst closeIdx = lower.indexOf("</script>", openEnd + 1);',
+		"\t\tif (closeIdx === -1) break;",
+		"\t\tconst openTag = html.slice(openIdx, openEnd + 1);",
+		'\t\tconst idAttr = getHtmlAttr(openTag, "id");',
+		'\t\tconst typeAttr = getHtmlAttr(openTag, "type")',
+		'\t\t\t?.split(";")[0]',
+		"\t\t\t?.toLowerCase()",
+		"\t\t\t.trim();",
+		"\t\tconst matched =",
+		'\t\t\t(source.kind === "next-data" && idAttr === "__NEXT_DATA__") ||',
+		'\t\t\t(source.kind === "nuxt-data" && idAttr === "__NUXT_DATA__") ||',
+		'\t\t\t(source.kind === "json-ld" && typeAttr === "application/ld+json");',
+		"\t\tif (matched) {",
+		"\t\t\tconst rawJson = html.slice(openEnd + 1, closeIdx).trim();",
+		"\t\t\tif (rawJson.length > 0) {",
+		"\t\t\t\tlet parsed: unknown;",
+		"\t\t\t\tlet ok = false;",
+		"\t\t\t\ttry {",
+		"\t\t\t\t\tparsed = JSON.parse(rawJson);",
+		"\t\t\t\t\tok = true;",
+		"\t\t\t\t} catch {",
+		"\t\t\t\t\t// Skip malformed script JSON without failing sibling blocks",
+		"\t\t\t\t}",
+		"\t\t\t\tif (ok) {",
+		"\t\t\t\t\tif (seen === targetIdx) return parsed;",
+		"\t\t\t\t\tseen += 1;",
+		"\t\t\t\t}",
+		"\t\t\t}",
+		"\t\t}",
+		"\t\tpos = closeIdx + 9;",
+		"\t}",
+		"\treturn undefined;",
+		"}",
+		"",
+		"function resolveJsonPointer(data: unknown, pointer: string): unknown {",
+		'\tif (!pointer || pointer === "/") return data;',
+		"\tconst parts = pointer",
+		'\t\t.replace(/^\\//, "")',
+		'\t\t.split("/")',
+		'\t\t.map((p) => p.replace(/~1/g, "/").replace(/~0/g, "~"));',
+		"\tlet current: unknown = data;",
+		"\tfor (const seg of parts) {",
+		"\t\tif (current === null || current === undefined) return undefined;",
+		"\t\tif (Array.isArray(current)) {",
+		"\t\t\tif (!/^(?:0|[1-9][0-9]*)$/.test(seg)) return undefined;",
+		"\t\t\tcurrent = current[Number(seg)];",
+		'\t\t} else if (typeof current === "object") {',
+		"\t\t\tconst rec = current as Record<string, unknown>;",
+		"\t\t\tcurrent = Object.hasOwn(rec, seg) ? rec[seg] : undefined;",
+		"\t\t} else {",
+		"\t\t\treturn undefined;",
+		"\t\t}",
+		"\t}",
+		"\treturn current;",
+		"}",
+		"",
+	];
+}
+
+/** Emits stdlib-only Python HTML structured-block extraction helpers. */
+export function renderPyHtmlExtractorHelpers(): string[] {
+	return [
+		"class _ApigraftHtmlExtractor(HTMLParser):",
+		"    def __init__(self) -> None:",
+		"        super().__init__(convert_charrefs=True)",
+		'        self.blocks: dict[str, list[Any]] = {"next-data": [], "nuxt-data": [], "json-ld": [], "html-table": []}',
+		"        self._script_kind: Optional[str] = None",
+		"        self._script_buf: list[str] = []",
+		"        self._table_depth = 0",
+		"        self._rows: list[list[str]] = []",
+		"        self._row: Optional[list[str]] = None",
+		"        self._cell_buf: Optional[list[str]] = None",
+		"",
+		"    def handle_starttag(self, tag: str, attrs: list[tuple[str, Optional[str]]]) -> None:",
+		"        t = tag.lower()",
+		'        attr_map = {k.lower(): (v or "") for k, v in attrs}',
+		'        if t == "script":',
+		'            script_id = attr_map.get("id", "")',
+		'            script_type = attr_map.get("type", "").split(";")[0].lower().strip()',
+		'            if script_id == "__NEXT_DATA__":',
+		'                self._script_kind = "next-data"',
+		'            elif script_id == "__NUXT_DATA__":',
+		'                self._script_kind = "nuxt-data"',
+		'            elif script_type == "application/ld+json":',
+		'                self._script_kind = "json-ld"',
+		"            else:",
+		"                self._script_kind = None",
+		"            self._script_buf = []",
+		'        elif t == "table":',
+		"            self._table_depth += 1",
+		"            if self._table_depth == 1:",
+		"                self._rows = []",
+		'        elif t == "tr" and self._table_depth == 1:',
+		"            self._row = []",
+		'        elif t in ("th", "td") and self._table_depth == 1 and self._row is not None:',
+		"            self._cell_buf = []",
+		"",
+		"    def handle_data(self, data: str) -> None:",
+		"        if self._script_kind is not None:",
+		"            self._script_buf.append(data)",
+		"        elif self._cell_buf is not None:",
+		"            self._cell_buf.append(data)",
+		"",
+		"    def handle_endtag(self, tag: str) -> None:",
+		"        t = tag.lower()",
+		'        if t == "script" and self._script_kind is not None:',
+		'            raw_json = "".join(self._script_buf).strip()',
+		"            kind = self._script_kind",
+		"            self._script_kind = None",
+		"            self._script_buf = []",
+		"            if raw_json:",
+		"                try:",
+		"                    self.blocks[kind].append(json.loads(raw_json))",
+		"                except json.JSONDecodeError:",
+		"                    pass",
+		'        elif t in ("th", "td") and self._cell_buf is not None and self._row is not None:',
+		'            self._row.append(" ".join("".join(self._cell_buf).split()))',
+		"            self._cell_buf = None",
+		'        elif t == "tr" and self._row is not None:',
+		"            if self._row:",
+		"                self._rows.append(self._row)",
+		"            self._row = None",
+		'        elif t == "table" and self._table_depth > 0:',
+		"            if self._table_depth == 1 and len(self._rows) >= 2:",
+		"                headers: list[str] = []",
+		"                used: set[str] = set()",
+		"                for idx, h in enumerate(self._rows[0]):",
+		'                    base = h or f"col_{idx + 1}"',
+		"                    key = base",
+		"                    suffix = 2",
+		"                    while key in used:",
+		'                        key = f"{base}_{suffix}"',
+		"                        suffix += 1",
+		"                    used.add(key)",
+		"                    headers.append(key)",
+		"                table_rows = [",
+		'                    {headers[c]: (r[c] if c < len(r) else "") for c in range(len(headers))}',
+		"                    for r in self._rows[1:]",
+		"                ]",
+		"                if table_rows:",
+		'                    self.blocks["html-table"].append(table_rows)',
+		"                self._rows = []",
+		"            self._table_depth -= 1",
+		"",
+		"",
+		"def _extract_html_block(html_text: str, html_source: dict[str, Any]) -> tuple[bool, Any]:",
+		"    parser = _ApigraftHtmlExtractor()",
+		"    parser.feed(html_text)",
+		'    kind = str(html_source.get("kind", ""))',
+		'    idx = int(html_source.get("selectorIndex", 0))',
+		"    items = parser.blocks.get(kind, [])",
+		"    if 0 <= idx < len(items):",
+		"        return True, items[idx]",
+		"    return False, None",
+		"",
+		"",
+		"def _resolve_json_pointer(data: Any, pointer: str) -> Any:",
+		'    if not pointer or pointer == "/":',
+		"        return data",
+		"    current: Any = data",
+		'    trimmed = pointer[1:] if pointer.startswith("/") else pointer',
+		'    for raw_seg in trimmed.split("/"):',
+		'        seg = raw_seg.replace("~1", "/").replace("~0", "~")',
+		"        if current is None:",
+		"            return None",
+		"        if isinstance(current, list):",
+		'            if not (seg == "0" or (seg.isascii() and seg.isdigit() and not seg.startswith("0"))):',
+		"                return None",
+		"            idx = int(seg)",
+		"            current = current[idx] if 0 <= idx < len(current) else None",
+		"        elif isinstance(current, dict):",
+		"            current = current.get(seg)",
+		"        else:",
+		"            return None",
+		"    return current",
+		"",
+	];
+}
+
+function formatTsStringLiteral(value: string): string {
+	if (value.includes('"') && !value.includes("'")) {
+		return `'${value.replace(/\\/g, "\\\\").replace(/\r/g, "\\r").replace(/\n/g, "\\n")}'`;
+	}
+	return JSON.stringify(value);
+}
+
 function renderTsClient(spec: GraftSpec): string {
 	const className = `${toPascalCase(spec.specId)}Client`;
 	const envVar = authEnvVarName(spec);
 	const hasAuth = envVar !== null;
+	const hasHtmlOps = spec.operations.some((op) =>
+		Boolean(op.extraction.htmlSource),
+	);
 	const lines: string[] = [
 		"// Generated by apigraft sdk-ts compiler. Zero external runtime dependencies.",
 		"",
@@ -424,6 +866,7 @@ function renderTsClient(spec: GraftSpec): string {
 		"\treturn out;",
 		"}",
 		"",
+		...(hasHtmlOps ? renderTsHtmlExtractorHelpers() : []),
 	];
 
 	const paramNameMaps = new Map<string, Map<string, string>>();
@@ -482,6 +925,10 @@ function renderTsClient(spec: GraftSpec): string {
 	lines.push("\t\tbody?: unknown,");
 	lines.push("\t\tcompactFields: string[] = [],");
 	lines.push("\t\topts: CallOptions = {},");
+	if (hasHtmlOps) {
+		lines.push("\t\thtmlSource?: HtmlSourceSpec,");
+		lines.push('\t\trootPointer = "",');
+	}
 	lines.push("\t): Promise<unknown> {");
 	lines.push(`\t\tconst url = new URL(\`\${this.baseUrl}\${path}\`);`);
 	lines.push("\t\tfor (const [k, v] of Object.entries(query)) {");
@@ -490,7 +937,11 @@ function renderTsClient(spec: GraftSpec): string {
 	);
 	lines.push("\t\t}");
 	lines.push("\t\tconst reqHeaders: Record<string, string> = {");
-	lines.push('\t\t\taccept: "application/json",');
+	lines.push(
+		hasHtmlOps
+			? '\t\t\taccept: htmlSource\n\t\t\t\t? "text/html,application/xhtml+xml"\n\t\t\t\t: "application/json",'
+			: '\t\t\taccept: "application/json",',
+	);
 	lines.push("\t\t\t...headers,");
 	lines.push("\t\t};");
 	if (hasAuth) {
@@ -529,7 +980,25 @@ function renderTsClient(spec: GraftSpec): string {
 		`\t\t\tthrow new Error(\`HTTP \${res.status} calling \${method} \${path}\`);`,
 	);
 	lines.push("\t\tif (res.status === 204) return null;");
-	lines.push("\t\tconst data = await res.json();");
+	if (hasHtmlOps) {
+		lines.push("\t\tlet data: unknown;");
+		lines.push("\t\tif (htmlSource) {");
+		lines.push("\t\t\tconst html = await res.text();");
+		lines.push("\t\t\tconst extracted = extractHtmlBlock(html, htmlSource);");
+		lines.push("\t\t\tif (extracted === undefined) {");
+		lines.push("\t\t\t\tthrow new Error(");
+		lines.push(
+			`\t\t\t\t\t\`HTML block \${htmlSource.kind}#\${htmlSource.selectorIndex ?? 0} not found calling \${method} \${path}\`,`,
+		);
+		lines.push("\t\t\t\t);");
+		lines.push("\t\t\t}");
+		lines.push("\t\t\tdata = resolveJsonPointer(extracted, rootPointer);");
+		lines.push("\t\t} else {");
+		lines.push("\t\t\tdata = await res.json();");
+		lines.push("\t\t}");
+	} else {
+		lines.push("\t\tconst data = await res.json();");
+	}
 	lines.push(
 		"\t\tconst fields = opts.fields ?? (opts.compact ? compactFields : []);",
 	);
@@ -599,9 +1068,9 @@ function renderTsClient(spec: GraftSpec): string {
 			);
 		}
 		const bodyArg = op.requestBodySchema ? "params.body" : "undefined";
-		const compactFieldsJson = JSON.stringify(
-			op.extraction.compactFields,
-		).replace(/","/g, '", "');
+		const compactFieldsJson = `[${op.extraction.compactFields
+			.map((f) => formatTsStringLiteral(f))
+			.join(", ")}]`;
 		lines.push("\t\treturn this.request(");
 		lines.push(`\t\t\t${JSON.stringify(op.method)},`);
 		lines.push("\t\t\tpath,");
@@ -610,6 +1079,12 @@ function renderTsClient(spec: GraftSpec): string {
 		lines.push(`\t\t\t${bodyArg},`);
 		lines.push(`\t\t\t${compactFieldsJson},`);
 		lines.push("\t\t\toptions,");
+		if (hasHtmlOps && op.extraction.htmlSource) {
+			lines.push(
+				`\t\t\t{ kind: ${JSON.stringify(op.extraction.htmlSource.kind)}, selectorIndex: ${op.extraction.htmlSource.selectorIndex ?? 0} },`,
+			);
+			lines.push(`\t\t\t${JSON.stringify(op.extraction.rootPointer)},`);
+		}
 		lines.push("\t\t);");
 		lines.push("\t}");
 	}
@@ -623,6 +1098,14 @@ export function compileSdkTs(
 	spec: GraftSpec,
 	options: CompileOptions,
 ): CompileManifest {
+	if (options.mode === "meta") {
+		throw new ApigraftError(
+			"VALIDATION_ERROR",
+			'Compile mode "meta" is only supported for MCP targets (mcp-ts, mcp-py), not "sdk-ts".',
+			false,
+			"Use --mode static (default) for sdk-ts or target mcp-ts/mcp-py for --mode meta.",
+		);
+	}
 	const validated = validateSpecForCompile(spec);
 	const generatedFiles: string[] = [];
 
@@ -692,6 +1175,7 @@ export function compileSdkTs(
 		specId: validated.specId,
 		specRevision: validated.revision,
 		target: "sdk-ts",
+		mode: "static",
 		outputDir: options.outputDir,
 		generatedFiles,
 		toolCount: validated.operations.length,

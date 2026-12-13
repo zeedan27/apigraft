@@ -683,4 +683,312 @@ describe("Slice 7: Multi-Target SDK/MCP Compiler & Client Installer", () => {
 			{ encoding: "utf8" },
 		);
 	});
+
+	it("serializes compactFields safely (B-009), sets mode static, and rejects mode meta on sdk-ts/sdk-py", () => {
+		const spec = makePetStoreSpec();
+		const firstOp = spec.operations[0];
+		if (firstOp) {
+			firstOp.extraction.compactFields = ['a","b', "id"];
+		}
+		const tsOut = join(makeTempDir(), "sdk-ts-b009");
+		const tsManifest = compileSpec(spec, "sdk-ts", { outputDir: tsOut });
+		expect(tsManifest.mode).toBe("static");
+
+		const pyOut = join(makeTempDir(), "sdk-py-mode");
+		const pyManifest = compileSpec(spec, "sdk-py", { outputDir: pyOut });
+		expect(pyManifest.mode).toBe("static");
+
+		const clientFile = join(tsOut, "src/client.ts");
+		const clientSource = readFileSync(clientFile, "utf8");
+		expect(clientSource).toContain('[\'a","b\', "id"]');
+		expect(clientSource).not.toContain("extractHtmlBlock");
+		expect(clientSource).not.toContain("text/html");
+
+		execFileSync(
+			process.execPath,
+			[
+				join(process.cwd(), "node_modules/@biomejs/biome/bin/biome"),
+				"check",
+				clientFile,
+			],
+			{ encoding: "utf8" },
+		);
+		execFileSync(
+			process.execPath,
+			[
+				join(process.cwd(), "node_modules/typescript/bin/tsc"),
+				"--noEmit",
+				"--strict",
+				"--noUnusedLocals",
+				"--noUnusedParameters",
+				"--target",
+				"ES2023",
+				"--module",
+				"NodeNext",
+				"--moduleResolution",
+				"NodeNext",
+				"--skipLibCheck",
+				clientFile,
+			],
+			{ encoding: "utf8" },
+		);
+
+		expect(() =>
+			compileSpec(spec, "sdk-ts", {
+				outputDir: join(makeTempDir(), "sdk-ts-meta-fail"),
+				mode: "meta",
+			}),
+		).toThrow(/meta/i);
+		expect(() =>
+			compileSpec(spec, "sdk-py", {
+				outputDir: join(makeTempDir(), "sdk-py-meta-fail"),
+				mode: "meta",
+			}),
+		).toThrow(/meta/i);
+	});
+
+	it("emits conditional HTML extraction in sdk-ts passing biome/tsc and executing against stubbed fetchImpl", async () => {
+		const now = "2026-12-14T00:00:00.000Z";
+		const htmlSpec: GraftSpec = {
+			schemaVersion: "1.0.0",
+			specId: "catalog-html",
+			name: "catalog-html",
+			title: "Catalog HTML",
+			description: "Extract product catalog data from SSR HTML pages.",
+			version: "1.0.0",
+			revision: 1,
+			createdAt: now,
+			updatedAt: now,
+			source: {
+				kind: "html-extract",
+				locator: "https://shop.example.com/catalog",
+				contentHash: "sha256:0123456789abcdef0123456789abcdef",
+			},
+			baseUrl: "https://shop.example.com",
+			auth: { kind: "none", authRef: null },
+			operations: [
+				{
+					opId: "getNextProducts",
+					resource: "product",
+					action: "get",
+					summary: "Get Next.js products",
+					description: "Extract embedded __NEXT_DATA__ products from /catalog.",
+					method: "GET",
+					pathTemplate: "/catalog",
+					params: [],
+					extraction: {
+						rootPointer: "/props/pageProps/items",
+						compactFields: ["id", "title"],
+						htmlSource: { kind: "next-data", selectorIndex: 0 },
+					},
+					annotations: {
+						readOnlyHint: true,
+						destructiveHint: false,
+						idempotentHint: true,
+						openWorldHint: true,
+					},
+					examples: [],
+				},
+				{
+					opId: "getPriceTable",
+					resource: "price",
+					action: "get",
+					summary: "Get price table",
+					description: "Extract structured pricing rows from HTML table.",
+					method: "GET",
+					pathTemplate: "/pricing",
+					params: [],
+					extraction: {
+						rootPointer: "",
+						compactFields: ["Plan", "Price"],
+						htmlSource: { kind: "html-table", selectorIndex: 0 },
+					},
+					annotations: {
+						readOnlyHint: true,
+						destructiveHint: false,
+						idempotentHint: true,
+						openWorldHint: true,
+					},
+					examples: [],
+				},
+			],
+			toolGroups: [],
+		};
+
+		const outDir = join(makeTempDir(), "sdk-ts-html");
+		compileSpec(htmlSpec, "sdk-ts", { outputDir: outDir });
+		const clientFile = join(outDir, "src/client.ts");
+		const clientSource = readFileSync(clientFile, "utf8");
+		expect(clientSource).toContain("extractHtmlBlock");
+		expect(clientSource).toContain("text/html,application/xhtml+xml");
+
+		execFileSync(
+			process.execPath,
+			[
+				join(process.cwd(), "node_modules/@biomejs/biome/bin/biome"),
+				"check",
+				clientFile,
+			],
+			{ encoding: "utf8" },
+		);
+		execFileSync(
+			process.execPath,
+			[
+				join(process.cwd(), "node_modules/typescript/bin/tsc"),
+				"--noEmit",
+				"--strict",
+				"--noUnusedLocals",
+				"--noUnusedParameters",
+				"--target",
+				"ES2023",
+				"--module",
+				"NodeNext",
+				"--moduleResolution",
+				"NodeNext",
+				"--skipLibCheck",
+				clientFile,
+			],
+			{ encoding: "utf8" },
+		);
+
+		const seenAccept: string[] = [];
+		let responseBody =
+			'<html><body><script id="__NEXT_DATA__" type="application/json">{"props":{"pageProps":{"items":[{"id":"p1","title":"Widget","extra":true}]}}}</script></body></html>';
+		const stubFetch: typeof fetch = async (_input, init) => {
+			const hdrs = (init?.headers ?? {}) as Record<string, string>;
+			seenAccept.push(hdrs.accept ?? "");
+			return new Response(responseBody, {
+				status: 200,
+				headers: { "content-type": "text/html" },
+			});
+		};
+
+		const mod = (await import(
+			`${pathToFileURL(clientFile).href}?t=${Date.now()}`
+		)) as {
+			CatalogHtmlClient: new (opts: {
+				fetchImpl: typeof fetch;
+			}) => {
+				getNextProducts: (
+					params?: Record<string, never>,
+					opts?: { compact?: boolean },
+				) => Promise<unknown>;
+				getPriceTable: () => Promise<unknown>;
+			};
+		};
+		const client = new mod.CatalogHtmlClient({ fetchImpl: stubFetch });
+		const products = await client.getNextProducts({}, { compact: true });
+		expect(products).toEqual([{ id: "p1", title: "Widget" }]);
+		expect(seenAccept[0]).toBe("text/html,application/xhtml+xml");
+
+		responseBody =
+			'<html><body><script data-note=\'x id="__NEXT_DATA__"\' type="text/javascript">not json</script><table><tr><th>Plan</th><th>Price</th></tr><tr><td>Pro</td><td>$19</td></tr></table></body></html>';
+		const rows = await client.getPriceTable();
+		expect(rows).toEqual([{ Plan: "Pro", Price: "$19" }]);
+
+		responseBody = "<html><body><p>No structured data</p></body></html>";
+		await expect(client.getPriceTable()).rejects.toThrow(/html-table/i);
+	});
+
+	it("emits conditional HTML extraction only for htmlSource specs in sdk-py, mcp-ts, and mcp-py", () => {
+		const jsonSpec = makePetStoreSpec();
+		const jsonPyDir = join(makeTempDir(), "json-sdk-py");
+		const jsonMcpTsDir = join(makeTempDir(), "json-mcp-ts");
+		const jsonMcpPyDir = join(makeTempDir(), "json-mcp-py");
+		compileSpec(jsonSpec, "sdk-py", { outputDir: jsonPyDir });
+		compileSpec(jsonSpec, "mcp-ts", { outputDir: jsonMcpTsDir });
+		compileSpec(jsonSpec, "mcp-py", { outputDir: jsonMcpPyDir });
+
+		expect(
+			readFileSync(join(jsonPyDir, "petstore_api/client.py"), "utf8"),
+		).not.toContain("_extract_html_block");
+		expect(
+			readFileSync(join(jsonMcpTsDir, "src/server.ts"), "utf8"),
+		).not.toContain("extractHtmlBlock");
+		expect(readFileSync(join(jsonMcpPyDir, "server.py"), "utf8")).not.toContain(
+			"_extract_html_block",
+		);
+
+		const htmlSpec: GraftSpec = {
+			...jsonSpec,
+			specId: "html-api",
+			name: "html-api",
+			source: {
+				kind: "html-extract",
+				locator: "https://shop.example.com/list",
+				contentHash: "sha256:0123456789abcdef0123456789abcdef",
+			},
+			operations: [
+				{
+					opId: "getJsonLd",
+					resource: "item",
+					action: "get",
+					summary: "Get JSON-LD items",
+					description: "Extract JSON-LD structured items from the HTML page.",
+					method: "GET",
+					pathTemplate: "/list",
+					params: [],
+					extraction: {
+						rootPointer: "/itemListElement",
+						compactFields: ["name"],
+						htmlSource: { kind: "json-ld", selectorIndex: 0 },
+					},
+					annotations: {
+						readOnlyHint: true,
+						destructiveHint: false,
+						idempotentHint: true,
+						openWorldHint: true,
+					},
+					examples: [],
+				},
+			],
+		};
+
+		const htmlPyDir = join(makeTempDir(), "html-sdk-py");
+		const htmlMcpTsDir = join(makeTempDir(), "html-mcp-ts");
+		const htmlMcpPyDir = join(makeTempDir(), "html-mcp-py");
+		compileSpec(htmlSpec, "sdk-py", { outputDir: htmlPyDir });
+		compileSpec(htmlSpec, "mcp-ts", { outputDir: htmlMcpTsDir });
+		compileSpec(htmlSpec, "mcp-py", { outputDir: htmlMcpPyDir });
+
+		const pyClient = readFileSync(
+			join(htmlPyDir, "html_api/client.py"),
+			"utf8",
+		);
+		expect(pyClient).toContain("_extract_html_block");
+		expect(pyClient).toContain("text/html,application/xhtml+xml");
+		expect(pyClient).toContain("/itemListElement");
+
+		const mcpTsServer = readFileSync(
+			join(htmlMcpTsDir, "src/server.ts"),
+			"utf8",
+		);
+		expect(mcpTsServer).toContain("extractHtmlBlock");
+		expect(mcpTsServer).toContain("text/html,application/xhtml+xml");
+		expect(mcpTsServer).toContain("/itemListElement");
+
+		const mcpPyServer = readFileSync(join(htmlMcpPyDir, "server.py"), "utf8");
+		expect(mcpPyServer).toContain("_extract_html_block");
+		expect(mcpPyServer).toContain("text/html,application/xhtml+xml");
+		expect(mcpPyServer).toContain("/itemListElement");
+	});
+
+	it("emits routing-aware SKILL.md with USE FOR, DO NOT USE FOR, and OperationSpec warnings", () => {
+		const spec = makePetStoreSpec();
+		const warningMsg =
+			"Header 'x-signature' appears to be a dynamic signing/nonce field; omitted from static defaults.";
+		const firstOp = spec.operations[0];
+		if (firstOp) {
+			firstOp.warnings = [warningMsg, "Line one\n## Injected Heading"];
+		}
+
+		const outDir = join(makeTempDir(), "sdk-ts-skill");
+		compileSpec(spec, "sdk-ts", { outputDir: outDir });
+		const skillMd = readFileSync(join(outDir, "SKILL.md"), "utf8");
+		expect(skillMd).toContain("USE FOR:");
+		expect(skillMd).toContain("DO NOT USE FOR:");
+		expect(skillMd).toContain("## Warnings");
+		expect(skillMd).toContain(`\`listPets\`: ${warningMsg}`);
+		expect(skillMd).toContain("`listPets`: Line one ## Injected Heading");
+	});
 });
