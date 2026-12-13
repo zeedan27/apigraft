@@ -67,6 +67,11 @@
 
 ---
 
-## Phase 5: E — Execution & Gate 2 (Placeholder — Expanded at Phase 5 Entry)
+## Phase 5: E — Execution & Gate 2
 
-- [ ] Full `pnpm run check`, `gitleaks detect`, `pnpm audit --prod`, `npm pack --dry-run`, live compiled CLI negative-path + JSONL log proof, and final read-only adversarial review
+- [x] Update `architecture/maintenance.md` with Cycle 2 `PLAYWRIGHT_BROWSER_MISSING` / `--channel` / `msedge` → `chrome` fallback triage note
+- [x] Run canonical `pnpm run check` (`biome check .`, `tsc --noEmit`, `vitest run`, `tsup`)
+- [x] Run security & packaging checks: `gitleaks detect --source . --no-banner`, `pnpm audit --prod`, `npm pack --dry-run`
+- [x] Run live compiled CLI (`node dist/cli.js`) cold-start (`<= 500 ms`) and end-to-end negative-path observability proof (actionable CLI error + correlated `<stateRoot>/logs/runtime.jsonl` entry)
+- [x] Run final fresh-context read-only adversarial review + Guard the Bar audit across Cycle 2 delta (`ecdede9..HEAD`)
+- [x] Record separate `Local Checks` vs. `Target Acceptance` in `progress.md`, update `AGENTS.md`, commit cleanly, and stop for user sign-off (Deploy Rule: no unapproved push/publish)

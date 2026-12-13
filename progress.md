@@ -75,3 +75,22 @@
 - **Full Check & Built-in MCP Self-Grade:** `pnpm run check` passed (`biome check .` 79 files, 0 warnings/errors; `tsc --noEmit` 0 errors; `vitest run` 69/69 tests across 11 files, incl. `tests/polish-phase4.test.ts` `100/100` `A+` with `0` findings; `tsup` ESM + DTS build succeeded). Note: first run hit a transient `Error: bad port` flake in `tests/server-cli.test.ts:204`; clean rerun passed 69/69.
 - **Compiled Binary Smoke (`node dist/cli.js`):** Verified `--help` (`Quick Start:`, `Exit Codes:`), `capture --help` & `heal --help` (`--channel <channel>`), negative-path `capture https://example.com --channel "   " --json` (exit `2`, `VALIDATION_ERROR`, non-empty `nextStep`), and end-to-end single-sample `learn` → `compile --target sdk-ts` (`pathTemplate: "/api/message/{id}"`, `opId: "get_message"` / `"generate_email"`, `SKILL.md` contains `Browser / WebExtension Note`, `src/client.ts` uses `(input, init) => globalThis.fetch(input, init)` and omits `authToken`).
 - **Status:** `Phase 4 Complete — Stopped at Phase 4 Checkpoint (Awaiting User Approval for Phase 5)`
+
+## Cycle 2 — Phase 5: E — Execution & Gate 2
+
+- **Timestamp:** 2026-12-13
+- **Maintenance Runbook (`architecture/maintenance.md`):** Updated to Cycle 2 and added `PLAYWRIGHT_BROWSER_MISSING` / `--channel` / `msedge` → `chrome` fallback triage guidance.
+- **`Local Checks`: `PASS`**
+  - `pnpm run check`: `biome check .` 79 files (0 errors/warnings), `tsc --noEmit` (0 errors), `vitest run` `69/69` tests across 11 files, `tsup` ESM + DTS build succeeded.
+  - `gitleaks detect --source . --no-banner`: 26 commits scanned (~792.53 KB), `no leaks found`.
+  - `pnpm audit --prod`: `No known vulnerabilities found`.
+  - `npm pack --dry-run`: `apigraft-0.1.0.tgz`, 91 files (`README.md`, `dist/`, `package.json`, `skills/apigraft/SKILL.md`), 244.1 kB packed / 1.0 MB unpacked, zero `.env*` or `.tmp/` files.
+  - Final read-only adversarial review (`ecdede9..HEAD`): 0 Spec findings, 0 Guard-the-Bar violations, 0 external repo traces, 0 secret leaks, 0 DNR/bypass code; 4 non-blocking Low–Medium Standards findings parked as Backlog `B-009`–`B-012` in `findings.md`.
+- **`Target Acceptance`: `VERIFIED`**
+  - Compiled CLI cold-start (`node dist/cli.js --help`): `454 ms`, `350 ms`, `419 ms` (all `<= 500 ms`; note initial parallel run under `npm pack` contention hit `658 ms`).
+  - Live negative-path observability proof: `node dist/cli.js call missing-spec missing-op --state-root .tmp/gate2-state --json` exited `2` with actionable `SPEC_NOT_FOUND` JSON envelope and wrote correlated `call.error` entry to `<stateRoot>/logs/runtime.jsonl`.
+  - Live negative-path flag proof: `node dist/cli.js capture https://example.com --channel "   " --json` exited `2` with `VALIDATION_ERROR` JSON envelope.
+  - Compiled `learn` → `compile --target sdk-ts` smoke verified in Phase 4 (`pathTemplate: "/api/message/{id}"`, `SKILL.md` browser note, MV3-safe `globalThis.fetch` wrapper).
+  - Headed Chrome `--cdp` user-consent prompt: `N/A — unchanged since Cycle 1 verified`.
+- **Deploy Rule:** No `git push` or `npm publish` executed; working tree clean and awaiting user approval.
+- **Status:** `Cycle 2 Complete — Gate 2 Verified (Awaiting User Sign-Off)`

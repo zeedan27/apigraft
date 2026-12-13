@@ -1,6 +1,6 @@
 # apigraft — Maintenance, Runbooks & Deferred Triggers
 
-> Layer 1 operational runbook for `apigraft` (Cycle 1 T1 Production CLI, Runtime Engine, Library, Built-in MCP & Loopback REST Server).
+> Layer 1 operational runbook for `apigraft` (Cycle 2 T1 Production CLI, Runtime Engine, Library, Built-in MCP & Loopback REST Server).
 
 ## 1. Operational Runbooks
 
@@ -18,6 +18,7 @@
 - **Contract Drift & Self-Healing Triage:**
   - Detect upstream drift: `apigraft diff <specId> --from <revA> --to <revB> --fail-on-breaking` (exit code `3` on breaking drift).
   - Heal drifted read-only operations: `apigraft heal <specId> <opId> --max-tier 3` (atomically promotes a new `GraftSpec` revision).
+  - Browser launch missing (`PLAYWRIGHT_BROWSER_MISSING`, exit code `1`): when neither `--cdp` nor `--channel` is supplied and Playwright's bundled Chromium is absent, `apigraft` automatically tries headless system `msedge` → `chrome`; if none are available, remediate with `npx playwright install chromium`, `--channel <channel>`, or `--cdp <url>`.
   - Anti-bot / login walls (`CHALLENGE_BLOCKED` / `AUTH_REQUIRED`, exit code `4`) halt immediately by policy; never bypass challenges.
 
 ## 2. Release & Rollback Procedures
