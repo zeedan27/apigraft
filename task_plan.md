@@ -53,7 +53,7 @@
   - _Consumes:_ `ApigraftErrorCodeSchema` (`architecture/schemas.md`), `playwright-core` `LaunchOptions.channel`.
   - _Produces:_ `PLAYWRIGHT_BROWSER_MISSING` (`exitCode: 1`, `retryable: false`), `--channel <channel>` on `apigraft capture` and `apigraft heal`, automatic headless `msedge` → `chrome` fallback when default Chromium binary is missing, and clean propagation through Tier 3 `healOperation`.
   - _Done Check:_ Contract, browser-capture, healer, and CLI tests + `pnpm run check` pass; adversarial review clean.
-- [ ] Pre-Checkpoint Convergence Audit (append-only) & Phase 3 Checkpoint
+- [x] Pre-Checkpoint Convergence Audit (append-only) & Phase 3 Checkpoint (`Converged` — 0 gaps; logged in `progress.md`)
 
 ---
 

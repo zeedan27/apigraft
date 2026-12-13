@@ -54,3 +54,16 @@
 - **Files:** `architecture/learn.md`, `src/contracts/envelopes.ts`, `src/learn/browser-capture.ts`, `src/runtime/healer.ts`, `src/cli-commands.ts`, `tests/contracts-storage.test.ts`, `tests/learn.test.ts`, `tests/runtime.test.ts`, `tests/polish-phase4.test.ts`
 - **Adversarial Review:** Spec pass clean (0 findings). Standards pass caught and we fixed all 3 findings: narrowed `isMissingPlaywrightPackageError` to avoid false-positive classification of missing transitive deps inside `playwright-core`, rejected whitespace-only `channel` with `VALIDATION_ERROR` on direct library calls (matching CLI), and added test assertions for `cause` preservation, `connectOverCDP` error passthrough, and `heal --channel "   "`. Guard the Bar: 0 violations.
 - **Verification:** `pnpm run check` passed (`biome check .` 79 files, 0 warnings/errors; `tsc --noEmit` 0 errors; `vitest run` 69/69 tests across 11 files; `tsup` ESM + DTS build succeeded).
+
+## Cycle 2 — Phase 3: Pre-Checkpoint Convergence Audit
+
+- **Timestamp:** 2026-12-13
+- **Commits:** `ff67cde` (Slice 1), `2ba6474` (Slice 2), `8cff401` (Slice 3)
+- **Coverage Against Locked Law Docs (`AGENTS.md`, `findings.md`, `architecture/schemas.md`, `task_plan.md`):**
+  - Issue #1 (`sdk-ts` MV3/browser `globalThis.fetch` wrapper + `process.env` guard): `Converged` (`ff67cde`, `tests/compile-install.test.ts`).
+  - Issue #2 (`diff-learner.ts` single/multi-sample path-ID parameterization & semantic `opId`s): `Converged` (`2ba6474`, `tests/learn.test.ts`).
+  - Issue #3 (`sdk-ts` dead-code-free Biome/strict-`tsc`-clean emitted code): `Converged` (`ff67cde`, `tests/compile-install.test.ts`).
+  - Issue #4 (observational CORS/`Origin`/`Referer` `SKILL.md` note + Backlog `B-008`, zero DNR/bypass generation): `Converged` (`ff67cde`, `findings.md`).
+  - Issue #5 (`PLAYWRIGHT_BROWSER_MISSING` contract, `--channel <channel>` on `capture`/`heal`, headless `msedge` → `chrome` fallback, Tier 3 propagation): `Converged` (`8cff401`, `tests/contracts-storage.test.ts`, `tests/learn.test.ts`, `tests/runtime.test.ts`, `tests/polish-phase4.test.ts`).
+- **Gaps:** `0 missing`, `0 partial`, `0 contradicts`, `0 unrequested`. Guard the Bar: 0 violations.
+- **Status:** `Converged — Phase 3 Checkpoint Reached (Awaiting User Approval for Phase 4)`
