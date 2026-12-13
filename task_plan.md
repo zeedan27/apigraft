@@ -49,9 +49,9 @@
   - _Consumes:_ `NormalizedExchange` (`src/learn/har.ts`), `normalizeResource`/`dedupeOpId` (`src/ingest/index.ts`), `architecture/learn.md`.
   - _Produces:_ `isIdLikeSegment`, `parameterizeSinglePath` (`{id}`/`{id2}` `location: "path"` on `< 3`-example synthesis), and `deriveResourceAndOpId` (strips leading `api`/`rest`/`graphql`/`v\d+` prefixes across both single- and multi-example paths).
   - _Done Check:_ `tests/learn.test.ts` (single-sample HAR IDs, kebab-case slug preservation, UUID/ObjectId/multi-int IDs, multi-example `get_item`) + `pnpm run check` pass; adversarial review clean.
-- [ ] **Slice 3: `PLAYWRIGHT_BROWSER_MISSING` Contract & System Browser Channel Fallback** (`src/contracts/envelopes.ts`, `src/learn/browser-capture.ts`, `src/runtime/healer.ts`, `src/cli-commands.ts` — 4 code files; SOP: `architecture/learn.md`; Tests: `tests/contracts-storage.test.ts`, `tests/learn.test.ts`, `tests/polish-phase4.test.ts`)
+- [x] **Slice 3: `PLAYWRIGHT_BROWSER_MISSING` Contract & System Browser Channel Fallback** (`src/contracts/envelopes.ts`, `src/learn/browser-capture.ts`, `src/runtime/healer.ts`, `src/cli-commands.ts` — 4 code files; SOP: `architecture/learn.md`; Tests: `tests/contracts-storage.test.ts`, `tests/learn.test.ts`, `tests/runtime.test.ts`, `tests/polish-phase4.test.ts`)
   - _Consumes:_ `ApigraftErrorCodeSchema` (`architecture/schemas.md`), `playwright-core` `LaunchOptions.channel`.
-  - _Produces:_ `PLAYWRIGHT_BROWSER_MISSING` (`exitCode: 1`, `retryable: false`), `--channel <channel>` on `apigraft capture`, automatic headless `msedge` → `chrome` fallback when default Chromium binary is missing, and clean propagation through Tier 3 `healOperation`.
+  - _Produces:_ `PLAYWRIGHT_BROWSER_MISSING` (`exitCode: 1`, `retryable: false`), `--channel <channel>` on `apigraft capture` and `apigraft heal`, automatic headless `msedge` → `chrome` fallback when default Chromium binary is missing, and clean propagation through Tier 3 `healOperation`.
   - _Done Check:_ Contract, browser-capture, healer, and CLI tests + `pnpm run check` pass; adversarial review clean.
 - [ ] Pre-Checkpoint Convergence Audit (append-only) & Phase 3 Checkpoint
 

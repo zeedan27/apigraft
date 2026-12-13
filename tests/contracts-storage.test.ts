@@ -231,6 +231,7 @@ describe("Slice 1: Canonical Contracts, Envelopes & Atomic SpecStore", () => {
 
 		expect(exitCodeForError("OK")).toBe(0);
 		expect(exitCodeForError("RATE_LIMITED")).toBe(1);
+		expect(exitCodeForError("PLAYWRIGHT_BROWSER_MISSING")).toBe(1);
 		expect(exitCodeForError("VALIDATION_ERROR")).toBe(2);
 		expect(exitCodeForError("BREAKING_DIFF")).toBe(3);
 		expect(exitCodeForError("CHALLENGE_BLOCKED")).toBe(4);
@@ -245,6 +246,40 @@ describe("Slice 1: Canonical Contracts, Envelopes & Atomic SpecStore", () => {
 		);
 		expect(err.exitCode).toBe(2);
 		expect(err.code).toBe("SPEC_NOT_FOUND");
+
+		const browserErr = new ApigraftError(
+			"PLAYWRIGHT_BROWSER_MISSING",
+			"Browser missing",
+			false,
+			"Run npx playwright install chromium",
+		);
+		expect(browserErr.code).toBe("PLAYWRIGHT_BROWSER_MISSING");
+		expect(browserErr.exitCode).toBe(1);
+		expect(browserErr.retryable).toBe(false);
+
+		expect(
+			CallEnvelopeSchema.parse({
+				schemaVersion: 1,
+				ok: false,
+				status: "error",
+				code: "PLAYWRIGHT_BROWSER_MISSING",
+				tier: null,
+				opId: "listPets",
+				specRevision: 1,
+				latencyMs: 5,
+				truncated: false,
+				cursorId: null,
+				changes: null,
+				heal: null,
+				data: null,
+				error: {
+					code: "PLAYWRIGHT_BROWSER_MISSING",
+					message: "Browser missing",
+					retryable: false,
+					nextStep: "Run npx playwright install chromium",
+				},
+			}).code,
+		).toBe("PLAYWRIGHT_BROWSER_MISSING");
 	});
 
 	it("enforces portable path containment against traversal, sibling prefix, symlinks, and Windows reserved names", () => {

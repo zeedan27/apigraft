@@ -51,6 +51,23 @@ function parseIntOption(
 	return n;
 }
 
+function parseNonEmptyStringOption(
+	raw: unknown,
+	flagName: string,
+): string | undefined {
+	if (raw === undefined) return undefined;
+	const trimmed = String(raw).trim();
+	if (!trimmed) {
+		throw new ApigraftError(
+			"VALIDATION_ERROR",
+			`Invalid empty value for ${flagName}.`,
+			false,
+			`Pass a non-empty value for ${flagName}.`,
+		);
+	}
+	return trimmed;
+}
+
 const SUPPORTED_CLIENTS = new Set<SupportedClient>([
 	"claude-code",
 	"claude-desktop",
@@ -249,11 +266,13 @@ export function createCliProgram(
 		.command("capture <url>")
 		.description("Capture live browser traffic via Playwright or Chrome CDP.")
 		.option("--spec-id <specId>", "Target specId")
+		.option("--channel <channel>", "Browser channel (e.g. msedge, chrome)")
 		.option("--cdp <url>", "Attach to user Chrome CDP endpoint")
 		.option("--allow-local", "Allow loopback/private URLs")
 		.option("--state-root <dir>", "State root override")
 		.option("--json", "Emit JSON output")
 		.action(async (url: string, opts: Record<string, unknown>) => {
+			const channel = parseNonEmptyStringOption(opts.channel, "--channel");
 			const [{ resolveStateRoot }, { SpecStore }, { captureAndLearn }] =
 				await Promise.all([
 					import("./storage/paths.js"),
@@ -266,6 +285,7 @@ export function createCliProgram(
 					: resolveStateRoot();
 			const spec = await captureAndLearn(url, {
 				specId: typeof opts.specId === "string" ? opts.specId : undefined,
+				channel,
 				cdpUrl: typeof opts.cdp === "string" ? opts.cdp : undefined,
 				allowLocal: opts.allowLocal === true,
 				store: new SpecStore(stateRoot),
@@ -402,6 +422,10 @@ export function createCliProgram(
 		.description("Self-heal a drifted read-only operation.")
 		.option("--max-tier <n>", "2|3")
 		.option("--allow-local", "Allow loopback/private URLs")
+		.option(
+			"--channel <channel>",
+			"Browser channel for Tier 3 (e.g. msedge, chrome)",
+		)
 		.option("--cdp <url>", "Chrome CDP endpoint for Tier 3")
 		.option("--state-root <dir>", "State root override")
 		.option("--json", "Emit JSON output")
@@ -416,6 +440,10 @@ export function createCliProgram(
 						"Pass 2 or 3 for --max-tier.",
 					);
 				}
+				const browserChannel = parseNonEmptyStringOption(
+					opts.channel,
+					"--channel",
+				);
 				const [{ resolveStateRoot }, { SpecStore }, { healOperation }] =
 					await Promise.all([
 						import("./storage/paths.js"),
@@ -442,6 +470,7 @@ export function createCliProgram(
 					store,
 					maxTier,
 					allowLocal: opts.allowLocal === true,
+					browserChannel,
 					cdpUrl: typeof opts.cdp === "string" ? opts.cdp : undefined,
 				});
 				io.stdout(

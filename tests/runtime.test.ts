@@ -16,6 +16,7 @@ import {
 	CursorStore,
 	createRuntimeContext,
 	executeCall,
+	healOperation,
 	OriginRateLimiter,
 } from "../src/runtime/index.js";
 import { SealedVault } from "../src/security/vault.js";
@@ -617,5 +618,109 @@ describe("Slice 5: Tiered Self-Healing Runtime", () => {
 			newRevision: 1,
 			strategy: null,
 		});
+	});
+
+	it("propagates PLAYWRIGHT_BROWSER_MISSING through Tier 3 executeCall and forwards browserChannel in healOperation", async () => {
+		const { url } = await startTestServer((req, res) => {
+			if (req.url === "/v1/old-items") {
+				res.writeHead(404);
+				res.end();
+				return;
+			}
+			if (req.url === "/") {
+				res.writeHead(200, { "content-type": "text/html" });
+				res.end("<html><body>Empty shell</body></html>");
+				return;
+			}
+			res.writeHead(404);
+			res.end();
+		});
+
+		const allMissingLoader: BrowserLoader = async () => ({
+			chromium: {
+				launch: async (opts = {}) => {
+					if (!opts.channel) {
+						throw new Error("Executable doesn't exist at /tmp/chromium");
+					}
+					throw new Error(
+						`Chromium distribution '${opts.channel}' is not found`,
+					);
+				},
+				connectOverCDP: async () => {
+					throw new Error("unused");
+				},
+			},
+		});
+
+		const stateRoot = makeTempDir("apigraft-rt-missing-pw-");
+		const ctx = createRuntimeContext({
+			stateRoot,
+			allowLocal: true,
+			browserLoader: allMissingLoader,
+		});
+		const spec = buildSpec(url);
+		if (spec.operations[0]) {
+			spec.operations[0].pathTemplate = "/v1/old-items";
+		}
+		ctx.store.save(spec);
+
+		const env = await executeCall(
+			{ specId: "runtime-test", opId: "listItems", args: {}, maxTier: 3 },
+			ctx,
+		);
+		expect(env.ok).toBe(false);
+		expect(env.code).toBe("PLAYWRIGHT_BROWSER_MISSING");
+		expect(env.error?.retryable).toBe(false);
+		expect(env.heal).toEqual({
+			attempted: true,
+			succeeded: false,
+			previousRevision: 1,
+			newRevision: 1,
+			strategy: null,
+		});
+
+		const savedOp = spec.operations[0];
+		if (!savedOp) throw new Error("expected operation");
+
+		await expect(
+			healOperation(spec, savedOp, {
+				store: ctx.store,
+				maxTier: 3,
+				allowLocal: true,
+				browserLoader: allMissingLoader,
+			}),
+		).rejects.toMatchObject({
+			code: "PLAYWRIGHT_BROWSER_MISSING",
+			exitCode: 1,
+		});
+
+		const channelCalls: Array<{ headless?: boolean; channel?: string }> = [];
+		const channelLoader: BrowserLoader = async () => ({
+			chromium: {
+				launch: async (opts = {}) => {
+					channelCalls.push(opts);
+					throw new Error(
+						`Chromium distribution '${opts.channel ?? "default"}' is not found`,
+					);
+				},
+				connectOverCDP: async () => {
+					throw new Error("unused");
+				},
+			},
+		});
+
+		await expect(
+			healOperation(spec, savedOp, {
+				store: ctx.store,
+				maxTier: 3,
+				allowLocal: true,
+				browserLoader: channelLoader,
+				browserChannel: "msedge",
+			}),
+		).rejects.toMatchObject({
+			code: "PLAYWRIGHT_BROWSER_MISSING",
+			exitCode: 1,
+		});
+		expect(channelCalls).toEqual([{ headless: true, channel: "msedge" }]);
 	});
 });

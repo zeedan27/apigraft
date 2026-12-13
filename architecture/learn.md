@@ -25,7 +25,9 @@ Convert HTTP Archive (HAR 1.2) captures and guided Playwright / Chrome CDP brows
 
 3. **Lazy Browser Capture (`src/learn/browser-capture.ts`):**
    - Validates target URL protocol and SSRF policy (blocking loopback/private/link-local/metadata IPs unless `allowLocal: true` is explicitly passed) **before** launching a browser.
-   - Lazy-loads `playwright-core` via dynamic `import("playwright-core")` (or an injected loader for deterministic testing) and supports both headless launch and `cdpUrl` (`connectOverCDP`).
+   - Lazy-loads `playwright-core` via dynamic `import("playwright-core")` (or an injected loader for deterministic testing) and supports headless launch, optional `channel?: string` (CLI `--channel <channel>` on `capture` and `heal`), and `cdpUrl` (`connectOverCDP`).
+   - When neither `cdpUrl` nor an explicit `channel` is provided and Playwright's bundled Chromium binary is missing, automatically attempts headless system browser fallback in order: `msedge` → `chrome`. Explicit `channel` values never fall back to a different channel.
+   - Fails loudly with `ApigraftError("PLAYWRIGHT_BROWSER_MISSING")` (`retryable: false`, CLI exit code `1`) when `playwright-core` is missing, when an explicit `channel` binary is unavailable, or when default Chromium and fallback channels are all unavailable—always preserving `cause` and providing actionable `npx playwright install chromium`, `--channel`, and `--cdp` next steps. Non-missing-browser launch errors and `connectOverCDP` errors propagate unchanged. Tier 3 `healOperation` forwards `browserChannel` and propagates `PLAYWRIGHT_BROWSER_MISSING` cleanly without masking it as `HEAL_FAILED` or `INTERNAL_ERROR`.
    - Runs `detectChallengeOrAuthWall` on navigations and responses:
      - Halts immediately with `ApigraftError("CHALLENGE_BLOCKED")` (CLI exit code `4`) on Cloudflare Turnstile, reCAPTCHA, `cf-mitigated`, or `"Just a moment..."` challenge pages.
      - Halts immediately with `ApigraftError("AUTH_REQUIRED")` (CLI exit code `4`) on HTTP `401`, `www-authenticate`, or `/login` redirect walls.

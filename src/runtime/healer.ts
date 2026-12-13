@@ -22,6 +22,7 @@ export interface HealOptions {
 	headers?: Record<string, string>;
 	lookupFn?: DnsLookupFn;
 	browserLoader?: BrowserLoader;
+	browserChannel?: string;
 	cdpUrl?: string;
 }
 
@@ -238,6 +239,7 @@ export async function healOperation(
 		timeoutMs,
 		lookupFn: options.lookupFn,
 		loader: options.browserLoader,
+		channel: options.browserChannel,
 		cdpUrl: options.cdpUrl,
 	});
 	const learnedOps = clusterExchangesToOperations(captured.exchanges);

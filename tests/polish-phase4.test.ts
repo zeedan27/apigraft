@@ -164,4 +164,66 @@ describe("Phase 4 Polish: CLI Ergonomics, SKILL.md & MCP Self-Grade", () => {
 		expect(report.letterGrade).toBe("A+");
 		expect(report.findings).toHaveLength(0);
 	});
+
+	it("documents --channel on capture and heal --help and rejects empty --channel with VALIDATION_ERROR", async () => {
+		const captureHelp = captureIo();
+		const captureCode = await runCli(
+			["node", "apigraft", "capture", "--help"],
+			captureHelp.io,
+		);
+		expect(captureCode).toBe(0);
+		expect(captureHelp.getOut()).toContain("--channel <channel>");
+
+		const healHelp = captureIo();
+		const healCode = await runCli(
+			["node", "apigraft", "heal", "--help"],
+			healHelp.io,
+		);
+		expect(healCode).toBe(0);
+		expect(healHelp.getOut()).toContain("--channel <channel>");
+
+		const plain = captureIo();
+		const plainCode = await runCli(
+			[
+				"node",
+				"apigraft",
+				"capture",
+				"https://example.com",
+				"--channel",
+				"   ",
+			],
+			plain.io,
+		);
+		expect(plainCode).toBe(2);
+		expect(plain.getErr()).toContain("[VALIDATION_ERROR]");
+
+		const json = captureIo();
+		const jsonCode = await runCli(
+			[
+				"node",
+				"apigraft",
+				"capture",
+				"https://example.com",
+				"--channel",
+				"   ",
+				"--json",
+			],
+			json.io,
+		);
+		expect(jsonCode).toBe(2);
+		const parsed = JSON.parse(json.getErr()) as {
+			ok: boolean;
+			code: string;
+		};
+		expect(parsed.ok).toBe(false);
+		expect(parsed.code).toBe("VALIDATION_ERROR");
+
+		const healEmpty = captureIo();
+		const healEmptyCode = await runCli(
+			["node", "apigraft", "heal", "missing", "op", "--channel", "   "],
+			healEmpty.io,
+		);
+		expect(healEmptyCode).toBe(2);
+		expect(healEmpty.getErr()).toContain("[VALIDATION_ERROR]");
+	});
 });

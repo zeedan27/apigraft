@@ -793,4 +793,235 @@ describe("Slice 4: Web Traffic Learning & HAR/Browser Capture", () => {
 		expect(digitSlugOps[0]?.pathTemplate).toBe("/api/migrate-v1-to-v2-3");
 		expect(digitSlugOps[0]?.params).toEqual([]);
 	});
+
+	it("maps missing playwright-core/browser binaries to PLAYWRIGHT_BROWSER_MISSING and falls back through msedge then chrome", async () => {
+		const publicLookup = async () => [{ address: "93.184.216.34", family: 4 }];
+		const makeOkBrowser = () => ({
+			newContext: async () => ({
+				newPage: async () => ({
+					on: () => {},
+					goto: async (targetUrl: string) => ({
+						status: () => 200,
+						url: () => targetUrl,
+						headers: () => ({ "content-type": "text/html" }),
+						text: async () => "<html><body>OK</body></html>",
+					}),
+					close: async () => {},
+				}),
+				close: async () => {},
+			}),
+			close: async () => {},
+		});
+
+		// 1. Missing playwright-core package (preserves cause)
+		const missingPkgErr = Object.assign(
+			new Error("Cannot find package 'playwright-core'"),
+			{ code: "ERR_MODULE_NOT_FOUND" },
+		);
+		const missingPkgLoader: BrowserLoader = async () => {
+			throw missingPkgErr;
+		};
+		await expect(
+			captureBrowserTraffic("https://example.com", {
+				loader: missingPkgLoader,
+				lookupFn: publicLookup,
+			}),
+		).rejects.toMatchObject({
+			code: "PLAYWRIGHT_BROWSER_MISSING",
+			exitCode: 1,
+			retryable: false,
+			cause: missingPkgErr,
+			nextStep: expect.stringMatching(/playwright-core|playwright install/i),
+		});
+
+		// 1b. Missing transitive dependency inside playwright-core is NOT misclassified
+		const transitiveErr = Object.assign(
+			new Error(
+				"Cannot find package 'missing-subdep' imported from /node_modules/playwright-core/index.mjs",
+			),
+			{ code: "ERR_MODULE_NOT_FOUND" },
+		);
+		await expect(
+			captureBrowserTraffic("https://example.com", {
+				loader: async () => {
+					throw transitiveErr;
+				},
+				lookupFn: publicLookup,
+			}),
+		).rejects.toBe(transitiveErr);
+
+		// 2. Default Chromium missing -> falls back to msedge
+		const msedgeCalls: Array<{ headless?: boolean; channel?: string }> = [];
+		const msedgeFallbackLoader: BrowserLoader = async () => ({
+			chromium: {
+				launch: async (opts = {}) => {
+					msedgeCalls.push(opts);
+					if (!opts.channel) {
+						throw new Error("Executable doesn't exist at /tmp/chromium");
+					}
+					return makeOkBrowser();
+				},
+				connectOverCDP: async () => {
+					throw new Error("unused");
+				},
+			},
+		});
+		const msedgeRes = await captureBrowserTraffic("https://example.com", {
+			loader: msedgeFallbackLoader,
+			lookupFn: publicLookup,
+		});
+		expect(msedgeRes.baseUrl).toBe("https://example.com");
+		expect(msedgeCalls).toEqual([
+			{ headless: true },
+			{ headless: true, channel: "msedge" },
+		]);
+
+		// 3. Default + msedge missing -> falls back to chrome
+		const chromeCalls: Array<{ headless?: boolean; channel?: string }> = [];
+		const chromeFallbackLoader: BrowserLoader = async () => ({
+			chromium: {
+				launch: async (opts = {}) => {
+					chromeCalls.push(opts);
+					if (!opts.channel) {
+						throw new Error("Executable doesn't exist at /tmp/chromium");
+					}
+					if (opts.channel === "msedge") {
+						throw new Error("Chromium distribution 'msedge' is not found");
+					}
+					return makeOkBrowser();
+				},
+				connectOverCDP: async () => {
+					throw new Error("unused");
+				},
+			},
+		});
+		const chromeRes = await captureBrowserTraffic("https://example.com", {
+			loader: chromeFallbackLoader,
+			lookupFn: publicLookup,
+		});
+		expect(chromeRes.baseUrl).toBe("https://example.com");
+		expect(chromeCalls).toEqual([
+			{ headless: true },
+			{ headless: true, channel: "msedge" },
+			{ headless: true, channel: "chrome" },
+		]);
+
+		// 4. Default + msedge + chrome all missing -> PLAYWRIGHT_BROWSER_MISSING with cause & next steps
+		const primaryMissingErr = new Error(
+			"Executable doesn't exist at /tmp/chromium",
+		);
+		const allMissingLoader: BrowserLoader = async () => ({
+			chromium: {
+				launch: async (opts = {}) => {
+					if (!opts.channel) {
+						throw primaryMissingErr;
+					}
+					throw new Error(
+						`Chromium distribution '${opts.channel}' is not found`,
+					);
+				},
+				connectOverCDP: async () => {
+					throw new Error("unused");
+				},
+			},
+		});
+		await expect(
+			captureBrowserTraffic("https://example.com", {
+				loader: allMissingLoader,
+				lookupFn: publicLookup,
+			}),
+		).rejects.toMatchObject({
+			code: "PLAYWRIGHT_BROWSER_MISSING",
+			exitCode: 1,
+			retryable: false,
+			cause: primaryMissingErr,
+			nextStep: expect.stringMatching(
+				/npx playwright install chromium[\s\S]*--channel[\s\S]*--cdp/i,
+			),
+		});
+
+		// 5. Explicit channel missing -> no fallback, preserves cause
+		const explicitCalls: Array<{ headless?: boolean; channel?: string }> = [];
+		const explicitMissingErr = new Error(
+			"Chromium distribution 'chrome' is not found",
+		);
+		const explicitMissingLoader: BrowserLoader = async () => ({
+			chromium: {
+				launch: async (opts = {}) => {
+					explicitCalls.push(opts);
+					throw explicitMissingErr;
+				},
+				connectOverCDP: async () => {
+					throw new Error("unused");
+				},
+			},
+		});
+		await expect(
+			captureBrowserTraffic("https://example.com", {
+				channel: "chrome",
+				loader: explicitMissingLoader,
+				lookupFn: publicLookup,
+			}),
+		).rejects.toMatchObject({
+			code: "PLAYWRIGHT_BROWSER_MISSING",
+			exitCode: 1,
+			retryable: false,
+			cause: explicitMissingErr,
+		});
+		expect(explicitCalls).toEqual([{ headless: true, channel: "chrome" }]);
+
+		// 5b. Whitespace-only explicit channel on library call -> VALIDATION_ERROR
+		await expect(
+			captureBrowserTraffic("https://example.com", {
+				channel: "   ",
+				loader: explicitMissingLoader,
+				lookupFn: publicLookup,
+			}),
+		).rejects.toMatchObject({
+			code: "VALIDATION_ERROR",
+			exitCode: 2,
+		});
+
+		// 6. Non-missing-browser launch error -> rethrows unchanged without fallback
+		const sandboxCalls: Array<{ headless?: boolean; channel?: string }> = [];
+		const sandboxError = new Error("Sandbox permission denied");
+		const sandboxFailLoader: BrowserLoader = async () => ({
+			chromium: {
+				launch: async (opts = {}) => {
+					sandboxCalls.push(opts);
+					throw sandboxError;
+				},
+				connectOverCDP: async () => {
+					throw new Error("unused");
+				},
+			},
+		});
+		await expect(
+			captureBrowserTraffic("https://example.com", {
+				loader: sandboxFailLoader,
+				lookupFn: publicLookup,
+			}),
+		).rejects.toBe(sandboxError);
+		expect(sandboxCalls).toEqual([{ headless: true }]);
+
+		// 7. connectOverCDP error propagates unchanged
+		const cdpErr = new Error("connect ECONNREFUSED 127.0.0.1:9222");
+		const cdpFailLoader: BrowserLoader = async () => ({
+			chromium: {
+				launch: async () => {
+					throw new Error("should not call launch");
+				},
+				connectOverCDP: async () => {
+					throw cdpErr;
+				},
+			},
+		});
+		await expect(
+			captureBrowserTraffic("https://example.com", {
+				cdpUrl: "http://127.0.0.1:9222",
+				loader: cdpFailLoader,
+				lookupFn: publicLookup,
+			}),
+		).rejects.toBe(cdpErr);
+	});
 });

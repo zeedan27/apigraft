@@ -68,7 +68,10 @@ export interface BrowserInstanceLike {
 
 export interface PlaywrightLike {
 	chromium: {
-		launch(options?: { headless?: boolean }): Promise<BrowserInstanceLike>;
+		launch(options?: {
+			headless?: boolean;
+			channel?: string;
+		}): Promise<BrowserInstanceLike>;
 		connectOverCDP(endpointUrl: string): Promise<BrowserInstanceLike>;
 	};
 }
@@ -77,6 +80,7 @@ export type BrowserLoader = () => Promise<PlaywrightLike>;
 
 export interface CaptureBrowserOptions {
 	cdpUrl?: string;
+	channel?: string;
 	allowLocal?: boolean;
 	timeoutMs?: number;
 	settleMs?: number;
@@ -194,6 +198,93 @@ async function validateBrowserTargetUrl(
 	return parsed;
 }
 
+const FALLBACK_BROWSER_CHANNELS = ["msedge", "chrome"] as const;
+
+const MISSING_BINARY_PATTERNS: RegExp[] = [
+	/executable doesn't exist/i,
+	/chromium distribution ['"][^'"]+['"] is not found/i,
+	/please run the following command to download new browsers/i,
+	/run ["']npx playwright install/i,
+];
+
+function isMissingPlaywrightPackageError(err: unknown): boolean {
+	if (!(err instanceof Error)) {
+		return false;
+	}
+	return /Cannot find (?:package|module)\s+['"]playwright-core['"]/i.test(
+		err.message,
+	);
+}
+
+function isMissingBrowserBinaryError(err: unknown): boolean {
+	if (!(err instanceof Error)) {
+		return false;
+	}
+	return MISSING_BINARY_PATTERNS.some((pattern) => pattern.test(err.message));
+}
+
+async function launchLocalBrowser(
+	pw: PlaywrightLike,
+	explicitChannel?: string,
+): Promise<BrowserInstanceLike> {
+	if (explicitChannel !== undefined && !explicitChannel.trim()) {
+		throw new ApigraftError(
+			"VALIDATION_ERROR",
+			"Invalid empty browser channel.",
+			false,
+			"Pass a non-empty browser channel (e.g. 'msedge' or 'chrome').",
+		);
+	}
+	const trimmedChannel = explicitChannel?.trim();
+	if (trimmedChannel) {
+		try {
+			return await pw.chromium.launch({
+				headless: true,
+				channel: trimmedChannel,
+			});
+		} catch (err) {
+			if (isMissingBrowserBinaryError(err)) {
+				throw new ApigraftError(
+					"PLAYWRIGHT_BROWSER_MISSING",
+					`Playwright browser channel '${trimmedChannel}' is not installed or unavailable.`,
+					false,
+					"Run 'npx playwright install chromium', pass '--channel msedge' or '--channel chrome', or attach to a running browser with '--cdp http://127.0.0.1:9222'.",
+					{ cause: err },
+				);
+			}
+			throw err;
+		}
+	}
+
+	let primaryErr: unknown;
+	try {
+		return await pw.chromium.launch({ headless: true });
+	} catch (err) {
+		if (!isMissingBrowserBinaryError(err)) {
+			throw err;
+		}
+		primaryErr = err;
+	}
+
+	for (const channel of FALLBACK_BROWSER_CHANNELS) {
+		try {
+			return await pw.chromium.launch({ headless: true, channel });
+		} catch (err) {
+			if (!isMissingBrowserBinaryError(err)) {
+				throw err;
+			}
+		}
+	}
+
+	throw new ApigraftError(
+		"PLAYWRIGHT_BROWSER_MISSING",
+		"No Playwright Chromium binary or system Edge/Chrome channel is available for headless launch.",
+		false,
+		"Run 'npx playwright install chromium', pass '--channel msedge' or '--channel chrome', or attach to a running browser with '--cdp http://127.0.0.1:9222'.",
+		{ cause: primaryErr },
+	);
+}
+
 const defaultBrowserLoader: BrowserLoader = async () => {
 	const mod = (await import("playwright-core")) as unknown as PlaywrightLike;
 	return mod;
@@ -227,10 +318,24 @@ export async function captureBrowserTraffic(
 	);
 
 	const loader = options.loader ?? defaultBrowserLoader;
-	const pw = await loader();
+	let pw: PlaywrightLike;
+	try {
+		pw = await loader();
+	} catch (err) {
+		if (isMissingPlaywrightPackageError(err)) {
+			throw new ApigraftError(
+				"PLAYWRIGHT_BROWSER_MISSING",
+				"The optional 'playwright-core' package is not installed.",
+				false,
+				"Install 'playwright-core' and run 'npx playwright install chromium', pass '--channel msedge' or '--channel chrome', or attach via '--cdp http://127.0.0.1:9222'.",
+				{ cause: err },
+			);
+		}
+		throw err;
+	}
 	const browser = options.cdpUrl
 		? await pw.chromium.connectOverCDP(options.cdpUrl)
-		: await pw.chromium.launch({ headless: true });
+		: await launchLocalBrowser(pw, options.channel);
 
 	let context: BrowserContextLike | undefined;
 	let page: BrowserPageLike | undefined;

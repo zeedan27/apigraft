@@ -48,4 +48,9 @@
 - **Files:** `architecture/learn.md`, `src/learn/diff-learner.ts`, `tests/learn.test.ts`
 - **Adversarial Review:** Caught and fixed all 6 findings: `normalizeOpId` wrapping in `deriveResourceAndOpId` (fixes dotted single segments and `> 64`-char deep paths), `Number.isSafeInteger` guards in `parameterizeSinglePath` and `inferPrimitiveSchema` (keeps Snowflake IDs as `string`), leading-only `v\d+` stripping (preserves `/api/schema/v2`), `isIdLikeSegment` check when `unique.size === 1` across `>= 3` exchanges, `!hasPathParam` guard on `-list`/`-search`, and digit-bearing lowercase kebab-case slug exclusion (`migrate-v1-to-v2-3`). Guard the Bar: 0 violations.
 - **Verification:** `pnpm run check` passed (`biome check .` 79 files, 0 warnings/errors; `tsc --noEmit` 0 errors; `vitest run` 66/66 tests across 11 files; `tsup` ESM + DTS build succeeded).
-- **Status:** `Batch 1 (Slices 1–2) Complete — Stopped at Slice-Batch Checkpoint (Before Slice 3)`
+
+### Slice 3: `PLAYWRIGHT_BROWSER_MISSING` Contract & System Browser Channel Fallback
+
+- **Files:** `architecture/learn.md`, `src/contracts/envelopes.ts`, `src/learn/browser-capture.ts`, `src/runtime/healer.ts`, `src/cli-commands.ts`, `tests/contracts-storage.test.ts`, `tests/learn.test.ts`, `tests/runtime.test.ts`, `tests/polish-phase4.test.ts`
+- **Adversarial Review:** Spec pass clean (0 findings). Standards pass caught and we fixed all 3 findings: narrowed `isMissingPlaywrightPackageError` to avoid false-positive classification of missing transitive deps inside `playwright-core`, rejected whitespace-only `channel` with `VALIDATION_ERROR` on direct library calls (matching CLI), and added test assertions for `cause` preservation, `connectOverCDP` error passthrough, and `heal --channel "   "`. Guard the Bar: 0 violations.
+- **Verification:** `pnpm run check` passed (`biome check .` 79 files, 0 warnings/errors; `tsc --noEmit` 0 errors; `vitest run` 69/69 tests across 11 files; `tsup` ESM + DTS build succeeded).
